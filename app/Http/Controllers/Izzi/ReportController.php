@@ -65,7 +65,7 @@ class ReportController extends Controller
 
     private function detail(Builder $q): Builder
     {
-        return (clone $q)->select('l.id', 's.id as sale_id', 's.number', 's.created_at', 's.branch_name', 's.actor_name', 's.created_by', 's.order_type', 's.status',
+        return (clone $q)->select('l.id', 's.id as sale_id', 's.branch_id', 's.number', 's.created_at', 's.branch_name', 's.actor_name', 's.created_by', 's.order_type', 's.status',
             's.customer_name', 's.table_number', 'l.menu_id', 'l.menu_code', 'l.menu_name', 'l.menu_type', 'l.quantity', 'l.cancelled_quantity', 'l.price', 'l.base_price', 'l.incentive_per_unit')
             ->selectRaw(self::NET.' as net_quantity, '.self::NET.' * l.price as revenue, '.self::NET.' * l.incentive_per_unit as incentive')
             ->orderByDesc('s.created_at')->orderByDesc('l.id');

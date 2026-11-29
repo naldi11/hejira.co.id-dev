@@ -47,7 +47,11 @@ export default function Pos(props) {
             ...d,
             order_type: code,
             table_number: channel?.is_platform ? '' : d.table_number,
-            ...(channel?.is_platform ? { payment_type: 'transfer', payment_method: 'platform' } : {}),
+            ...(channel?.is_platform
+                ? { payment_type: 'transfer', payment_method: 'platform' }
+                : d.payment_method === 'platform'
+                  ? { payment_type: 'cash', payment_method: 'qris' }
+                  : {}),
         }));
     };
 

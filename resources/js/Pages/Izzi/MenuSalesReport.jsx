@@ -310,7 +310,7 @@ export default function MenuSalesReport(props) {
                                                     <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-500">{r.time}</td>
                                                     <td className="whitespace-nowrap px-4 py-3">
                                                         <Link
-                                                            href={route('izzi.sales.show', { sale: r.sale_id, ...(props.allBranches ? {} : { branch_id: props.branch.id }) })}
+                                                            href={route('izzi.sales.show', { sale: r.sale_id, branch_id: r.branch_id })}
                                                             className="font-mono text-xs font-bold text-brand-600 hover:underline dark:text-brand-400"
                                                         >
                                                             {r.number}

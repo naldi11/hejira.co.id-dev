@@ -72,17 +72,20 @@ return new class extends Migration {
 
     public function down(): void
     {
+        // Idempotent so an interrupted rollback can be run again.
         Schema::dropIfExists('izzi_menu_channel_prices');
         Schema::dropIfExists('izzi_price_channels');
         Schema::dropIfExists('izzi_settings');
-        Schema::table('izzi_sale_lines', function (Blueprint $t) {
-            $t->dropIndex(['menu_type']);
-            $t->dropColumn(['base_price', 'menu_type', 'incentive_per_unit']);
-        });
-        Schema::table('izzi_sales', function (Blueprint $t) {
-            $t->dropIndex(['created_by', 'created_at']); $t->dropIndex(['order_type', 'created_at']);
-            $t->dropColumn(['order_type', 'table_number', 'subtotal', 'discount', 'payment_method']);
-        });
-        Schema::table('izzi_menus', fn (Blueprint $t) => $t->dropColumn(['menu_type', 'incentive_amount']));
+        if ($this->hasIndex('izzi_sale_lines', 'izzi_sale_lines_menu_type_index')) Schema::table('izzi_sale_lines', fn (Blueprint $t) => $t->dropIndex('izzi_sale_lines_menu_type_index'));
+        $lineColumns = array_values(array_filter(['base_price', 'menu_type', 'incentive_per_unit'], fn ($c) => Schema::hasColumn('izzi_sale_lines', $c)));
+        if ($lineColumns) Schema::table('izzi_sale_lines', fn (Blueprint $t) => $t->dropColumn($lineColumns));
+        // MySQL lets the composite index serve the created_by foreign key; give the key its own index back first.
+        if (!$this->hasIndex('izzi_sales', 'izzi_sales_created_by_foreign')) Schema::table('izzi_sales', fn (Blueprint $t) => $t->index('created_by', 'izzi_sales_created_by_foreign'));
+        foreach (['izzi_sales_created_by_created_at_index', 'izzi_sales_order_type_created_at_index'] as $index)
+            if ($this->hasIndex('izzi_sales', $index)) Schema::table('izzi_sales', fn (Blueprint $t) => $t->dropIndex($index));
+        $saleColumns = array_values(array_filter(['order_type', 'table_number', 'subtotal', 'discount', 'payment_method'], fn ($c) => Schema::hasColumn('izzi_sales', $c)));
+        if ($saleColumns) Schema::table('izzi_sales', fn (Blueprint $t) => $t->dropColumn($saleColumns));
+        $menuColumns = array_values(array_filter(['menu_type', 'incentive_amount'], fn ($c) => Schema::hasColumn('izzi_menus', $c)));
+        if ($menuColumns) Schema::table('izzi_menus', fn (Blueprint $t) => $t->dropColumn($menuColumns));
     }
 };

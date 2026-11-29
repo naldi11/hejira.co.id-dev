@@ -203,7 +203,8 @@ class MenuTypeChannelReceiptTest extends TestCase
         $this->as($this->cashier)->get(route('izzi.reports.menu-sales', ['cashier_id' => $other->id]))->assertInertia(fn (Assert $p) => $p
             ->where('summary.net_quantity', 2)->where('summary.incentive', 1000)->where('cashiers', []));
         $this->as($this->owner)->get(route('izzi.reports.menu-sales', ['branch_id' => 'all']))->assertInertia(fn (Assert $p) => $p
-            ->where('summary.net_quantity', 7)->where('summary.incentive', 3500)->where('allBranches', true));
+            ->where('summary.net_quantity', 7)->where('summary.incentive', 3500)->where('allBranches', true)
+            ->where('rows.data.0.branch_id', $this->branch->id));
         $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['order_type' => 'gofood']))->assertInertia(fn (Assert $p) => $p->where('summary.net_quantity', 2)->where('summary.revenue', 2 * 22600));
         $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['date_from' => '2026-11-25', 'date_to' => '2026-11-25']))->assertInertia(fn (Assert $p) => $p->where('summary.transactions', 0));
         $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['search' => 'budi', 'tab' => 'menu']))->assertInertia(fn (Assert $p) => $p->where('menuRows.0.net_quantity', 5));
@@ -223,6 +224,22 @@ class MenuTypeChannelReceiptTest extends TestCase
         $this->assertSame('budi', $kasir->getCell('A8')->getValue());
         $this->assertSame(2500, (int) $kasir->getCell('F8')->getValue());
         @unlink($path);
+    }
+
+    public function test_migration_rollback_and_rerun_keep_existing_sales(): void
+    {
+        $m = $this->menu('Jumbo Kebab', 20000);
+        $this->openShift();
+        $this->sell([[$m, 1]], ['order_type' => 'gofood'])->assertSessionHasNoErrors();
+        $migration = require database_path('migrations/2026_11_30_000000_add_izzi_menu_types_channels_receipt.php');
+        $migration->down();
+        $migration->down(); // an interrupted rollback can run again
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('izzi_sales', 'order_type'));
+        $migration->up();
+        $migration->up(); // and so can an interrupted migration
+        $sale = $this->lastSale();
+        $this->assertSame(['dine_in', 25000], [$sale->order_type, (int) $sale->subtotal]);
+        $this->assertSame(25000, (int) DB::table('izzi_sale_lines')->where('sale_id', $sale->id)->value('base_price'));
     }
 
     public function test_existing_sales_without_new_fields_stay_readable(): void
