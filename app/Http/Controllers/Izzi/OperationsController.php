@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Izzi;
 
 use App\Http\Controllers\Controller;
 use App\Models\{Branch, CashierShift, User};
-use App\Services\Izzi\{Access, Inventory, ProductCatalogue, Quantity, Sales};
+use App\Services\Izzi\{Access, Inventory, Pricing, ProductCatalogue, Quantity, Sales};
 use App\Services\StockOpname;
 use App\Support\ListPage;
 use Carbon\Carbon;
@@ -107,17 +107,20 @@ class OperationsController extends Controller
         $page = DB::table('izzi_menus')->where('is_active', true)->when($request->filled('q'), fn ($q) => $q->where(fn ($w) => $w->where('name', 'like', '%'.$request->q.'%')->orWhere('code', 'like', '%'.$request->q.'%')))->orderBy('name')->simplePaginate(20, ['*'], 'catalog_page');
         $ids = $page->getCollection()->flatMap(fn ($m) => array_column(json_decode($m->recipe, true), 'product_id'))->unique();
         $stocks = $this->stocks($context['branch']['id'])->whereIn('p.id', $ids)->get()->keyBy('id');
-        $products = $page->getCollection()->map(function ($menu) use ($stocks) {
+        $pricing = app(Pricing::class); $channels = $pricing->channels(); $overrides = $pricing->overrides($page->getCollection()->pluck('id'));
+        $products = $page->getCollection()->map(function ($menu) use ($stocks, $pricing, $channels, $overrides) {
             $available = 1000000;
             foreach (json_decode($menu->recipe, true) as $ingredient) {
                 $stock = $stocks->get($ingredient['product_id']);
                 $available = min($available, $stock && $stock->status === 'active' ? intdiv((int) $stock->quantity, $ingredient['quantity']) : 0);
             }
-            return ['id' => $menu->id, 'name' => $menu->name, 'code' => $menu->code, 'category' => $menu->category, 'price' => $menu->price, 'available' => $available];
+            return ['id' => $menu->id, 'name' => $menu->name, 'code' => $menu->code, 'category' => $menu->category, 'menu_type' => $menu->menu_type,
+                'price' => $pricing->price($menu, $channels->first(), $overrides), 'base_price' => (int) $menu->price, 'prices' => $pricing->prices($menu, $channels, $overrides), 'available' => $available];
         });
         $catalogue = ['page' => $page->currentPage(), 'has_more' => $page->hasMorePages()];
         if ($request->query('lookup') === 'products') return response()->json(['products' => $products, 'catalogue' => $catalogue, 'branch_id' => $context['branch']['id']]);
-        return Inertia::render('Izzi/Pos', $context + ['products' => $products, 'catalogue' => $catalogue]);
+        return Inertia::render('Izzi/Pos', $context + ['products' => $products, 'catalogue' => $catalogue,
+            'channels' => $channels->map(fn ($c) => ['code' => $c->code, 'name' => $c->name, 'is_platform' => (bool) $c->is_platform])->values(), 'paymentMethods' => Pricing::PAYMENT_METHODS]);
     }
 
     public function checkout(Request $request)
@@ -125,6 +128,8 @@ class OperationsController extends Controller
         $this->access->cashier($request->user());
         $data = $request->validate(['checkout_key' => 'required|uuid', 'branch_id' => 'required|integer|min:1', 'customer_name' => 'nullable|string|max:150',
             'payment_type' => 'required|in:cash,transfer', 'amount_paid' => 'required|integer|min:0|max:1000000000000', 'payment_reference' => 'nullable|string|max:255',
+            'order_type' => 'nullable|string|exists:izzi_price_channels,code', 'table_number' => 'nullable|string|max:20', 'discount' => 'nullable|integer|min:0|max:1000000000',
+            'payment_method' => 'nullable|in:'.implode(',', array_keys(Pricing::PAYMENT_METHODS)),
             'items' => 'required|array|min:1|max:100', 'items.*.menu_id' => 'required|integer|distinct|exists:izzi_menus,id', 'items.*.quantity' => 'required|integer|min:1|max:1000', 'items.*.price' => 'required|integer|min:0|max:1000000000']);
         $sale = $this->salesService->record($data, $request->user());
         return redirect()->route('izzi.sales.show', ['sale' => $sale->id, 'branch_id' => $sale->branch_id])->with('success', 'Penjualan tersimpan; seluruh bahan sudah dikurangi sesuai resep.');
@@ -132,14 +137,22 @@ class OperationsController extends Controller
 
     public function sales(Request $request)
     {
-        $context = $this->context($request); $request->validate(['search' => 'nullable|string|max:100', 'date_from' => 'nullable|date_format:Y-m-d', 'date_to' => 'nullable|date_format:Y-m-d']);
+        $context = $this->context($request); $request->validate(['search' => 'nullable|string|max:100', 'date_from' => 'nullable|date_format:Y-m-d', 'date_to' => 'nullable|date_format:Y-m-d',
+            'order_type' => 'nullable|string|max:30', 'payment' => 'nullable|string|max:30', 'cashier_id' => 'nullable|integer']);
         $query = DB::table('izzi_sales')->where('branch_id', $context['branch']['id'])
+            ->when($request->filled('order_type'), fn ($q) => $q->where('order_type', $request->order_type))
+            ->when($request->filled('payment'), fn ($q) => $request->payment === 'cash' ? $q->where('payment_type', 'cash') : $q->where('payment_method', $request->payment))
+            ->when($request->filled('cashier_id'), fn ($q) => $q->where('created_by', $request->cashier_id))
             ->when($request->filled('search'), fn ($q) => $q->where(fn ($w) => $w->where('number', 'like', '%'.$request->search.'%')->orWhere('customer_name', 'like', '%'.$request->search.'%')->orWhere('actor_name', 'like', '%'.$request->search.'%')))
             ->when($request->filled('date_from'), fn ($q) => $q->where('created_at', '>=', $request->date_from.' 00:00:00'))
             ->when($request->filled('date_to'), fn ($q) => $q->where('created_at', '<', Carbon::parse($request->date_to)->addDay()->startOfDay()));
         $summary = (clone $query)->selectRaw('COUNT(*) as transactions, SUM(total) as original_total, SUM(net_total) as net_total')->first();
         $rows = ListPage::paginate($query->orderByDesc('id'), $request); $rows->through(fn ($s) => [...(array) $s, 'time' => $this->time($s->created_at)]);
-        return Inertia::render('Izzi/Sales', $context + ['sales' => $rows, 'summary' => $summary, 'filters' => $request->only('search','date_from','date_to','per_page')]);
+        $channels = app(Pricing::class)->channels(false)->pluck('name', 'code');
+        $rows->through(fn ($s) => [...$s, 'order_label' => $channels[$s['order_type']] ?? $s['order_type'], 'payment_label' => $s['payment_type'] === 'cash' ? 'Tunai' : Pricing::methodLabel($s['payment_method'])]);
+        return Inertia::render('Izzi/Sales', $context + ['sales' => $rows, 'summary' => $summary, 'filters' => $request->only('search','date_from','date_to','per_page','order_type','payment','cashier_id'),
+            'channels' => $channels, 'paymentMethods' => ['cash' => 'Tunai'] + Pricing::PAYMENT_METHODS,
+            'cashiers' => DB::table('izzi_sales')->where('branch_id', $context['branch']['id'])->select('created_by as id', DB::raw('MAX(actor_name) as name'))->groupBy('created_by')->orderBy('name')->get()]);
     }
 
     public function show(Request $request, int $sale)
@@ -149,8 +162,12 @@ class OperationsController extends Controller
         $ingredients = DB::table('izzi_sale_ingredients')->whereIn('line_id', $lines->pluck('id'))->get()->groupBy('line_id');
         $lines = $lines->map(fn ($l) => [...(array) $l, 'ingredients' => $ingredients->get($l->id, collect())->map(fn ($i) => [...(array) $i, 'per_menu' => Quantity::display($i->per_menu), 'quantity' => Quantity::display($i->quantity), 'restored_quantity' => Quantity::display($i->restored_quantity), 'wasted_quantity' => Quantity::display($i->wasted_quantity)])]);
         $events = DB::table('izzi_cancellations')->where('sale_id', $sale)->orderBy('id')->get()->map(fn ($c) => [...(array) $c, 'items' => json_decode($c->items, true), 'time' => $this->time($c->created_at)]);
-        if ($request->routeIs('izzi.sales.receipt')) return view('izzi.receipt', ['sale' => $row, 'lines' => $lines, 'time' => $this->time($row->created_at)]);
-        return Inertia::render('Izzi/Sale', $context + ['sale' => [...(array) $row, 'time' => $this->time($row->created_at)], 'lines' => $lines, 'cancellations' => $events,
+        $channel = DB::table('izzi_price_channels')->where('code', $row->order_type)->value('name') ?? $row->order_type;
+        $paymentLabel = $row->payment_type === 'cash' ? 'Tunai' : Pricing::methodLabel($row->payment_method);
+        if ($request->routeIs('izzi.sales.receipt')) return view('izzi.receipt', ['sale' => $row, 'lines' => $lines, 'channel' => $channel, 'paymentLabel' => $paymentLabel,
+            'title' => app(Pricing::class)->setting('receipt_title', 'IZZI KEBAB CAFE'), 'footer' => app(Pricing::class)->setting('receipt_footer', 'TERIMA KASIH'),
+            'branch' => Branch::find($row->branch_id), 'printedAt' => Carbon::parse($row->created_at)->timezone('Asia/Jakarta')->format('d-m-Y  H:i')]);
+        return Inertia::render('Izzi/Sale', $context + ['sale' => [...(array) $row, 'time' => $this->time($row->created_at), 'order_label' => $channel, 'payment_label' => $paymentLabel], 'lines' => $lines, 'cancellations' => $events,
             'canCancel' => $context['canManage'] && CashierShift::whereKey($row->shift_id)->where('status','open')->exists()]);
     }
 

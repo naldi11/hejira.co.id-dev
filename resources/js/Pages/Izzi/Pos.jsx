@@ -13,6 +13,8 @@ export default function Pos(props) {
     const [cart, setCart] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('ALL');
     const [showPaymentModal, setShowPaymentModal] = useState(false);
+    const channels = props.channels?.length ? props.channels : [{ code: 'dine_in', name: 'Dine-In', is_platform: false }];
+    const paymentMethods = props.paymentMethods || {};
 
     const form = useForm({
         checkout_key: uuid(),
@@ -21,11 +23,33 @@ export default function Pos(props) {
         payment_type: 'cash',
         amount_paid: '',
         payment_reference: '',
+        payment_method: 'qris',
+        order_type: channels[0].code,
+        table_number: '',
+        discount: '',
         items: [],
     });
 
-    const total = cart.reduce((n, i) => n + i.price * i.quantity, 0);
+    const orderType = form.data.order_type;
+    const activeChannel = channels.find((c) => c.code === orderType) || channels[0];
+    // Price follows the selected order type (Dine-In, GoFood, ...); the server re-checks it.
+    const priceOf = (p) => Number(p.prices?.[orderType] ?? p.price);
+    const lines = cart.map((i) => ({ ...i, price: priceOf(i) }));
+    const subtotal = lines.reduce((n, i) => n + i.price * i.quantity, 0);
+    const discount = Math.min(Math.max(0, Math.floor(Number(form.data.discount) || 0)), subtotal);
+    const total = subtotal - discount;
     const totalQty = cart.reduce((n, i) => n + Number(i.quantity || 0), 0);
+    const heavyQty = cart.reduce((n, i) => n + (i.menu_type === 'berat' ? Number(i.quantity || 0) : 0), 0);
+
+    const chooseOrderType = (code) => {
+        const channel = channels.find((c) => c.code === code);
+        form.setData((d) => ({
+            ...d,
+            order_type: code,
+            table_number: channel?.is_platform ? '' : d.table_number,
+            ...(channel?.is_platform ? { payment_type: 'transfer', payment_method: 'platform' } : {}),
+        }));
+    };
 
     const categories = useMemo(() => {
         const set = new Set();
@@ -75,7 +99,10 @@ export default function Pos(props) {
         form.transform((d) => ({
             ...d,
             amount_paid: paid,
-            items: cart.map((i) => ({ menu_id: i.id, quantity: i.quantity, price: i.price })),
+            discount,
+            payment_method: d.payment_type === 'cash' ? null : d.payment_method,
+            payment_reference: d.payment_type === 'cash' ? '' : d.payment_reference,
+            items: lines.map((i) => ({ menu_id: i.id, quantity: i.quantity, price: i.price })),
         }));
         form.post(route('izzi.checkout'), {
             onSuccess: () => {
@@ -88,6 +115,10 @@ export default function Pos(props) {
                     payment_type: 'cash',
                     amount_paid: '',
                     payment_reference: '',
+                    payment_method: 'qris',
+                    order_type: channels[0].code,
+                    table_number: '',
+                    discount: '',
                     items: [],
                 });
             },
@@ -206,8 +237,15 @@ export default function Pos(props) {
                                         >
                                             <div>
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                                                        {p.category || 'Menu'}
+                                                    <span className="flex flex-wrap items-center gap-1">
+                                                        <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                                                            {p.category || 'Menu'}
+                                                        </span>
+                                                        {p.menu_type === 'berat' && (
+                                                            <span className="rounded-md bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                                                                Menu Berat
+                                                            </span>
+                                                        )}
                                                     </span>
                                                     {inCart ? (
                                                         <span className="rounded-full bg-brand-500 px-2.5 py-0.5 text-xs font-bold text-white">
@@ -232,7 +270,7 @@ export default function Pos(props) {
 
                                             <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-3 dark:border-gray-700/60">
                                                 <span className="text-base font-extrabold text-brand-600 dark:text-brand-400">
-                                                    {money(p.price)}
+                                                    {money(priceOf(p))}
                                                 </span>
                                                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-50 text-brand-600 transition group-hover:bg-brand-500 group-hover:text-white dark:bg-brand-500/15 dark:text-brand-400">
                                                     <Icon name="add" className="text-[18px]" />
@@ -270,6 +308,35 @@ export default function Pos(props) {
 
                     {/* RIGHT: Total Display + Cart */}
                     <div className="space-y-4 lg:col-span-4">
+                        {/* Jenis pesanan menentukan harga (harga bertingkat platform) */}
+                        <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-theme-xs dark:border-gray-800 dark:bg-gray-900">
+                            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                                Jenis Pesanan
+                            </p>
+                            <div className="grid grid-cols-3 gap-1.5">
+                                {channels.map((c) => (
+                                    <button
+                                        key={c.code}
+                                        type="button"
+                                        disabled={form.processing}
+                                        onClick={() => chooseOrderType(c.code)}
+                                        className={`rounded-lg border px-2 py-2 text-xs font-bold transition ${
+                                            orderType === c.code
+                                                ? 'border-brand-500 bg-brand-500 text-white'
+                                                : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                                        }`}
+                                    >
+                                        {c.name}
+                                    </button>
+                                ))}
+                            </div>
+                            {activeChannel?.is_platform && (
+                                <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">
+                                    Harga {activeChannel.name} dipakai untuk semua menu di keranjang.
+                                </p>
+                            )}
+                        </div>
+
                         {/* Total Tagihan Display (Same sleek dark card as Jihan's POS) */}
                         <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 p-6 shadow-lg">
                             <div className="flex items-center gap-2">
@@ -282,7 +349,8 @@ export default function Pos(props) {
                                 {money(total)}
                             </span>
                             <span className="text-xs text-gray-400">
-                                {cart.length} jenis menu • {totalQty} porsi
+                                {activeChannel?.name} • {cart.length} jenis menu • {totalQty} porsi
+                                {heavyQty > 0 ? ` • ${heavyQty} menu berat` : ''}
                             </span>
                         </div>
 
@@ -317,7 +385,7 @@ export default function Pos(props) {
                                 </div>
                             ) : (
                                 <div className="max-h-[42vh] divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
-                                    {cart.map((i) => (
+                                    {lines.map((i) => (
                                         <div key={i.id} className="space-y-2 p-3.5">
                                             <div className="flex items-start justify-between gap-2">
                                                 <div>
@@ -373,14 +441,57 @@ export default function Pos(props) {
                             )}
 
                             <div className="space-y-3 border-t border-gray-100 bg-gray-50/50 p-4 dark:border-gray-800 dark:bg-white/[0.01]">
-                                <input
-                                    type="text"
-                                    maxLength="150"
-                                    placeholder="Nama pelanggan / meja (opsional)…"
-                                    value={form.data.customer_name}
-                                    onChange={(e) => form.setData('customer_name', e.target.value)}
-                                    className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-                                />
+                                <div className="grid grid-cols-3 gap-2">
+                                    <input
+                                        type="text"
+                                        maxLength="150"
+                                        aria-label="Nama pelanggan"
+                                        placeholder="Nama pelanggan (Umum)"
+                                        value={form.data.customer_name}
+                                        onChange={(e) => form.setData('customer_name', e.target.value)}
+                                        className="col-span-2 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                    />
+                                    <input
+                                        type="text"
+                                        maxLength="20"
+                                        aria-label="Nomor meja"
+                                        placeholder="No Meja"
+                                        disabled={activeChannel?.is_platform}
+                                        value={form.data.table_number}
+                                        onChange={(e) => form.setData('table_number', e.target.value)}
+                                        className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                    />
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <label htmlFor="izzi-discount" className="w-20 text-xs font-semibold text-gray-600 dark:text-gray-400">
+                                        Diskon (Rp)
+                                    </label>
+                                    <input
+                                        id="izzi-discount"
+                                        type="number"
+                                        min="0"
+                                        max={subtotal}
+                                        step="1"
+                                        placeholder="0"
+                                        value={form.data.discount}
+                                        onChange={(e) => form.setData('discount', e.target.value)}
+                                        className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                    />
+                                </div>
+                                <div className="space-y-1 rounded-xl bg-white px-3.5 py-2.5 text-sm dark:bg-gray-800/60">
+                                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                                        <span>Subtotal</span>
+                                        <span className="tabular-nums">{money(subtotal)}</span>
+                                    </div>
+                                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                                        <span>Diskon</span>
+                                        <span className="tabular-nums">−{money(discount)}</span>
+                                    </div>
+                                    <div className="flex justify-between border-t border-gray-100 pt-1 font-bold text-gray-900 dark:border-gray-700 dark:text-white">
+                                        <span>Total</span>
+                                        <span className="tabular-nums">{money(total)}</span>
+                                    </div>
+                                </div>
 
                                 <button
                                     type="button"
@@ -404,7 +515,8 @@ export default function Pos(props) {
                         <div>
                             <h3 className="text-lg font-bold text-gray-900 dark:text-white">Penyelesaian Pembayaran</h3>
                             <p className="text-xs text-gray-500">
-                                {cart.length} menu ({totalQty} porsi)
+                                {activeChannel?.name} • {cart.length} menu ({totalQty} porsi)
+                                {form.data.table_number ? ` • Meja ${form.data.table_number}` : ''}
                                 {form.data.customer_name ? ` • Pelanggan: ${form.data.customer_name}` : ''}
                             </p>
                         </div>
@@ -422,6 +534,11 @@ export default function Pos(props) {
                             Total Tagihan
                         </span>
                         <p className="mt-1 font-mono text-3xl font-black">{money(total)}</p>
+                        {discount > 0 && (
+                            <p className="mt-1 text-xs text-gray-300">
+                                Subtotal {money(subtotal)} − Diskon {money(discount)}
+                            </p>
+                        )}
                     </div>
 
                     <div className="space-y-4">
@@ -432,7 +549,7 @@ export default function Pos(props) {
                             <div className="grid grid-cols-2 gap-2.5">
                                 {[
                                     ['cash', 'Tunai (Laci Kasir)', 'payments'],
-                                    ['transfer', 'Transfer / QRIS', 'qr_code_2'],
+                                    ['transfer', 'Non Tunai', 'credit_card'],
                                 ].map(([val, label, ic]) => (
                                     <button
                                         key={val}
@@ -501,11 +618,30 @@ export default function Pos(props) {
                         ) : (
                             <div className="space-y-2">
                                 <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                                    Keterangan / Referensi Transfer (Opsional)
+                                    Jenis Non Tunai
+                                </label>
+                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                    {Object.entries(paymentMethods).map(([val, label]) => (
+                                        <button
+                                            key={val}
+                                            type="button"
+                                            onClick={() => form.setData('payment_method', val)}
+                                            className={`rounded-lg border px-2 py-2 text-xs font-bold transition ${
+                                                form.data.payment_method === val
+                                                    ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                                                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                                            }`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <label className="block pt-1 text-sm font-semibold text-gray-700 dark:text-gray-300">
+                                    Keterangan (opsional, tercetak di struk)
                                 </label>
                                 <input
                                     maxLength="255"
-                                    placeholder="Contoh: QRIS / Transfer BCA"
+                                    placeholder="Contoh: qr / BCA / ID pesanan GoFood"
                                     value={form.data.payment_reference}
                                     onChange={(e) => form.setData('payment_reference', e.target.value)}
                                     className="w-full rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"

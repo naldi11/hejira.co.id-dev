@@ -47,6 +47,7 @@ export default function IzziLayout({ children, pageTitle = 'Izzi Kebab' }) {
     sales.push(
         { name: 'Riwayat Transaksi', path: route('izzi.sales') },
         { name: 'Laci Kasir (Shift)', path: route('izzi.shifts') },
+        { name: 'Laporan Menu & Insentif', path: route('izzi.reports.menu-sales') },
     );
     navItems.push(group('Penjualan & Kasir', 'point_of_sale', sales));
 
@@ -76,7 +77,12 @@ export default function IzziLayout({ children, pageTitle = 'Izzi Kebab' }) {
                 { name: 'Daftar Menu & Resep', path: route('izzi.menus') },
                 { name: 'Tambah Menu Baru', path: route('izzi.menus.create') },
                 { name: 'Satuan Kemasan Bahan', path: route('izzi.ingredients') },
+                { name: 'Pengaturan Harga & Insentif', path: route('izzi.settings') },
             ]),
+        );
+    } else if (isOwner) {
+        navItems.push(
+            group('Menu & Harga', 'restaurant_menu', [{ name: 'Pengaturan Harga & Insentif', path: route('izzi.settings') }]),
         );
     }
 

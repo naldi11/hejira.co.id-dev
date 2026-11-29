@@ -1,7 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Izzi\{OperationsController, MasterController};
+use App\Http\Controllers\Izzi\{OperationsController, MasterController, ReportController, SettingsController};
 
 Route::middleware(['auth', 'check.branch', 'role:owner|super_admin|admin_izzi|kasir_izzi'])->prefix('izzi')->name('izzi.')->group(function () {
     Route::get('/', [OperationsController::class, 'dashboard'])->name('dashboard');
@@ -12,6 +12,9 @@ Route::middleware(['auth', 'check.branch', 'role:owner|super_admin|admin_izzi|ka
     Route::get('/sales/{sale}/receipt', [OperationsController::class, 'show'])->whereNumber('sale')->name('sales.receipt');
     Route::get('/receipts', [OperationsController::class, 'receipts'])->name('receipts');
     Route::get('/shifts', [OperationsController::class, 'shifts'])->name('shifts');
+    Route::get('/reports/menu-sales', [ReportController::class, 'index'])->name('reports.menu-sales');
+    Route::get('/reports/menu-sales/export', [ReportController::class, 'export'])->name('reports.menu-sales.export');
+    Route::middleware('role:owner|admin_izzi|super_admin')->get('/settings', [SettingsController::class, 'edit'])->name('settings');
     Route::middleware('role:super_admin|admin_izzi|kasir_izzi')->prefix('warehouse-shipments')->name('warehouse-shipments.')->group(function () {
         Route::get('/', [\App\Http\Controllers\Izzi\WarehouseShipmentController::class, 'index'])->name('index');
         Route::get('/{shipment}', [\App\Http\Controllers\Izzi\WarehouseShipmentController::class, 'show'])->whereNumber('shipment')->name('show');
@@ -37,6 +40,7 @@ Route::middleware(['auth', 'check.branch', 'role:owner|super_admin|admin_izzi|ka
         Route::put('/menus/{menu}', [MasterController::class, 'saveMenu'])->whereNumber('menu')->name('menus.update');
         Route::get('/receipts/create', [OperationsController::class, 'receiveForm'])->name('receipts.create');
         Route::post('/receipts', [OperationsController::class, 'receive'])->name('receipts.store');
+        Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
         Route::post('/sales/{sale}/cancel', [OperationsController::class, 'cancel'])->whereNumber('sale')->name('sales.cancel');
     });
 });

@@ -24,16 +24,24 @@ class Sales
         return $this->checkout->run(IzziSale::class, $data, function () use ($data, $user, $branch) {
             $shift = $this->shift($user, $branch->id);
             $menus = DB::table('izzi_menus')->whereIn('id', collect($data['items'])->pluck('menu_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            $required = []; $total = 0;
+            $pricing = app(Pricing::class); $orderType = $data['order_type'] ?? ($pricing->channels()->first()->code ?? 'dine_in');
+            $channel = $pricing->channel($orderType);
+            if (!$channel || !$channel->is_active) throw ValidationException::withMessages(['order_type' => 'Jenis pesanan tidak aktif. Muat ulang halaman kasir.']);
+            $overrides = $pricing->overrides($menus->keys()); $incentiveDefault = $pricing->incentiveDefault();
+            $required = []; $subtotal = 0; $prices = [];
             foreach ($data['items'] as $item) {
                 $menu = $menus->get($item['menu_id']);
                 if (!$menu || !$menu->is_active) throw ValidationException::withMessages(['items' => 'Menu tidak aktif.']);
-                if ((int) $item['price'] !== (int) $menu->price) throw ValidationException::withMessages(['items' => 'Harga menu berubah. Muat ulang katalog sebelum membayar.']);
+                $prices[$menu->id] = $pricing->price($menu, $channel, $overrides);
+                if ((int) $item['price'] !== $prices[$menu->id]) throw ValidationException::withMessages(['items' => 'Harga menu berubah. Muat ulang katalog sebelum membayar.']);
                 $recipe = json_decode($menu->recipe, true, 512, JSON_THROW_ON_ERROR);
                 if (empty($recipe)) throw ValidationException::withMessages(['items' => 'Resep menu belum diisi.']);
-                $total += (int) $menu->price * $item['quantity'];
+                $subtotal += $prices[$menu->id] * $item['quantity'];
                 foreach ($recipe as $ingredient) $required[$ingredient['product_id']] = ($required[$ingredient['product_id']] ?? 0) + $ingredient['quantity'] * $item['quantity'];
             }
+            $discount = (int) ($data['discount'] ?? 0);
+            if ($discount > $subtotal) throw ValidationException::withMessages(['discount' => 'Diskon tidak boleh melebihi subtotal.']);
+            $total = $subtotal - $discount;
             if ((int) $data['amount_paid'] < $total || ($data['payment_type'] !== 'cash' && (int) $data['amount_paid'] !== $total)) throw ValidationException::withMessages(['amount_paid' => 'Pembayaran belum sesuai total. Pembayaran non-tunai harus tepat sesuai total.']);
             $products = app(ProductCatalogue::class)->query()->whereIn('p.id', array_keys($required))->where('p.status', 'active')
                 ->addSelect('u.abbreviation as unit_name')->lockForUpdate()->get()->keyBy('id');
@@ -46,13 +54,15 @@ class Sales
             }
             $sale = IzziSale::create(['checkout_key' => $data['checkout_key'], 'checkout_fingerprint' => '',
                 'number' => $this->inventory->number('sale', now('Asia/Jakarta')->toDateString()), 'branch_id' => $branch->id, 'branch_name' => $branch->name,
-                'shift_id' => $shift->id, 'total' => $total, 'net_total' => $total, 'status' => 'completed', 'customer_name' => $data['customer_name'] ?? null,
-                'payment_type' => $data['payment_type'], 'amount_paid' => $data['amount_paid'], 'payment_reference' => $data['payment_reference'] ?? null,
+                'shift_id' => $shift->id, 'total' => $total, 'net_total' => $total, 'subtotal' => $subtotal, 'discount' => $discount, 'status' => 'completed',
+                'customer_name' => $data['customer_name'] ?? null, 'order_type' => $channel->code, 'table_number' => $data['table_number'] ?? null,
+                'payment_type' => $data['payment_type'], 'payment_method' => $data['payment_type'] === 'cash' ? null : ($data['payment_method'] ?? 'transfer'), 'amount_paid' => $data['amount_paid'], 'payment_reference' => $data['payment_reference'] ?? null,
                 'created_by' => $user->id, 'actor_name' => $user->name, 'created_at' => now()]);
             foreach ($data['items'] as $item) {
                 $menu = $menus[$item['menu_id']];
                 $lineId = DB::table('izzi_sale_lines')->insertGetId(['sale_id' => $sale->id, 'menu_id' => $menu->id, 'menu_name' => $menu->name, 'menu_code' => $menu->code,
-                    'recipe_version' => $menu->recipe_version, 'quantity' => $item['quantity'], 'price' => $menu->price]);
+                    'recipe_version' => $menu->recipe_version, 'quantity' => $item['quantity'], 'price' => $prices[$menu->id], 'base_price' => $menu->price,
+                    'menu_type' => $menu->menu_type ?? 'snack', 'incentive_per_unit' => $pricing->incentiveFor($menu, $incentiveDefault)]);
                 foreach (json_decode($menu->recipe, true) as $ingredient) {
                     $p = $products[$ingredient['product_id']];
                     DB::table('izzi_sale_ingredients')->insert(['line_id' => $lineId, 'product_id' => $p->id, 'unit_id' => $p->unit_id, 'product_name' => $p->name,
@@ -60,7 +70,7 @@ class Sales
                 }
             }
             foreach ($required as $id => $quantity) $this->inventory->movement($stocks[$id], (int) $stocks[$id]->quantity - $quantity, 'sale_consumption', $sale->id, $sale->number.' · Bahan untuk penjualan', $user, $sale->id);
-            $this->logger->log('create', 'izzi_pos', $sale->number.' · '.$branch->name, $sale, null, ['total' => $total, 'ingredients' => $required]);
+            $this->logger->log('create', 'izzi_pos', $sale->number.' · '.$branch->name, $sale, null, ['subtotal' => $subtotal, 'discount' => $discount, 'total' => $total, 'order_type' => $channel->code, 'ingredients' => $required]);
             return $sale;
         });
     }
@@ -99,12 +109,20 @@ class Sales
                     'unused_quantity' => $line->unused_quantity + $unused, 'wasted_quantity' => $line->wasted_quantity + $used]);
                 $details[] = ['line_id' => $line->id, 'menu_name' => $line->menu_name, 'unused' => $unused, 'wasted' => $used, 'refund' => $cancelled * $line->price];
             }
+            // Discounted sales refund the discounted share; the net total never drops below zero.
+            $gross = (int) ($sale->subtotal ?? $sale->total);
+            if ((int) ($sale->discount ?? 0) > 0 && $gross > 0) {
+                $refund = intdiv($refund * (int) $sale->total, $gross);
+                foreach ($details as &$detail) $detail['refund'] = intdiv($detail['refund'] * (int) $sale->total, $gross);
+                unset($detail);
+            }
+            $stillSoldCheck = DB::table('izzi_sale_lines')->where('sale_id', $saleId)->whereColumn('quantity', '>', 'cancelled_quantity')->exists();
+            $refund = $stillSoldCheck ? min($refund, (int) $sale->net_total) : (int) $sale->net_total;
             $cancelId = DB::table('izzi_cancellations')->insertGetId(['request_key' => $data['request_key'], 'fingerprint' => $hash, 'sale_id' => $saleId,
                 'reason' => $data['reason'], 'items' => json_encode($details, JSON_THROW_ON_ERROR), 'refund_amount' => $refund,
                 'created_by' => $user->id, 'actor_name' => $user->name, 'created_at' => now()]);
             $remaining = (int) $sale->net_total - $refund;
-            $stillSold = DB::table('izzi_sale_lines')->where('sale_id', $saleId)->whereColumn('quantity', '>', 'cancelled_quantity')->exists();
-            DB::table('izzi_sales')->where('id', $saleId)->update(['net_total' => $remaining, 'status' => $stillSold ? 'part_cancelled' : 'cancelled']);
+            DB::table('izzi_sales')->where('id', $saleId)->update(['net_total' => $remaining, 'status' => $stillSoldCheck ? 'part_cancelled' : 'cancelled']);
             $ids = array_keys($restore); sort($ids);
             $snapshots = $ingredients->flatten(1)->keyBy('product_id');
             foreach ($ids as $id) {

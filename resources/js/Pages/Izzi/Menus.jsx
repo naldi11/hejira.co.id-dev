@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import IzziLayout from '@/Layouts/IzziLayout';
 import Icon from '@/Components/Icon';
 import EmptyState from '@/Components/EmptyState';
@@ -6,7 +6,7 @@ import { Search, Paging, money } from './Common';
 
 const route = window.route;
 
-export default function Menus({ menus, filters }) {
+export default function Menus({ menus, filters, menuTypes = {}, channels = [] }) {
     return (
         <IzziLayout pageTitle="Daftar Menu & Resep Izzi">
             <Head title="Menu & Resep Izzi" />
@@ -34,6 +34,22 @@ export default function Menus({ menus, filters }) {
                 {/* Table Card */}
                 <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-xs dark:border-gray-800 dark:bg-white/[0.03]">
                     <div className="border-b border-gray-200 bg-gray-50/50 p-4 dark:border-gray-800 dark:bg-white/[0.01]">
+                        <div className="mb-3 flex flex-wrap gap-1.5">
+                            {[['', 'Semua Jenis'], ...Object.entries(menuTypes)].map(([val, label]) => (
+                                <button
+                                    key={val || 'all'}
+                                    type="button"
+                                    onClick={() => router.get(route('izzi.menus'), { ...filters, menu_type: val || undefined, page: undefined })}
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                                        (filters.menu_type || '') === val
+                                            ? 'bg-orange-500 text-white'
+                                            : 'bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-300'
+                                    }`}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
                         <Search
                             path="izzi.menus"
                             filters={filters}
@@ -47,6 +63,7 @@ export default function Menus({ menus, filters }) {
                                 <tr>
                                     <th className="px-6 py-3.5">Menu</th>
                                     <th className="px-6 py-3.5">Kategori</th>
+                                    <th className="px-6 py-3.5">Jenis / Insentif</th>
                                     <th className="px-6 py-3.5 text-right">Harga Jual</th>
                                     <th className="px-6 py-3.5 text-center">Komposisi Resep</th>
                                     <th className="px-6 py-3.5 text-center">Status</th>
@@ -56,7 +73,7 @@ export default function Menus({ menus, filters }) {
                             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                                 {menus.data.length === 0 ? (
                                     <EmptyState
-                                        colSpan={6}
+                                        colSpan={7}
                                         icon="restaurant_menu"
                                         message="Belum ada menu yang terdaftar."
                                     />
@@ -75,8 +92,31 @@ export default function Menus({ menus, filters }) {
                                                     {m.category}
                                                 </span>
                                             </td>
-                                            <td className="whitespace-nowrap px-6 py-4 text-right font-bold text-gray-900 tabular-nums dark:text-white">
-                                                {money(m.price)}
+                                            <td className="px-6 py-4 text-xs">
+                                                <span
+                                                    className={`inline-flex rounded-lg px-2.5 py-1 font-semibold ${
+                                                        m.menu_type === 'berat'
+                                                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
+                                                            : 'bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                                                    }`}
+                                                >
+                                                    {menuTypes[m.menu_type] || m.menu_type}
+                                                </span>
+                                                {m.menu_type === 'berat' && (
+                                                    <p className="mt-1 text-gray-500">
+                                                        {money(m.incentive)}/porsi{m.incentive_amount === null ? ' (default)' : ''}
+                                                    </p>
+                                                )}
+                                            </td>
+                                            <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums">
+                                                <p className="font-bold text-gray-900 dark:text-white">{money(m.price)}</p>
+                                                {channels
+                                                    .filter((c) => m.prices?.[c.code] !== undefined && m.prices[c.code] !== m.price)
+                                                    .map((c) => (
+                                                        <p key={c.code} className="text-[11px] text-gray-500">
+                                                            {c.name}: {money(m.prices[c.code])}
+                                                        </p>
+                                                    ))}
                                             </td>
                                             <td className="px-6 py-4 text-center text-xs text-gray-500">
                                                 <strong>{m.ingredient_count}</strong> bahan • v{m.recipe_version}
