@@ -55,7 +55,13 @@ export default function Sale(props) {
                         </div>
                         <p className="mt-0.5 text-xs text-gray-500">
                             {sale.branch_name} • {sale.time} • Kasir: <strong>{sale.actor_name}</strong> • Pelanggan:{' '}
-                            <strong>{sale.customer_name || 'Pelanggan Umum'}</strong>
+                            <strong>{sale.customer_name || 'Pelanggan Umum'}</strong> • Pesanan: <strong>{sale.order_label}</strong>
+                            {sale.table_number ? (
+                                <>
+                                    {' '}
+                                    • Meja <strong>{sale.table_number}</strong>
+                                </>
+                            ) : null}
                         </p>
                     </div>
 
@@ -91,6 +97,11 @@ export default function Sale(props) {
                         <strong className="mt-1 block text-xl font-bold text-gray-800 dark:text-white">
                             {money(sale.total)}
                         </strong>
+                        {Number(sale.discount) > 0 && (
+                            <span className="mt-0.5 block text-xs text-gray-400">
+                                Subtotal {money(sale.subtotal)} − Diskon {money(sale.discount)}
+                            </span>
+                        )}
                     </div>
                     <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 shadow-theme-xs dark:border-rose-500/20 dark:bg-rose-500/10">
                         <span className="text-xs text-rose-700 dark:text-rose-300">Nilai Pembatalan</span>
@@ -106,7 +117,7 @@ export default function Sale(props) {
                     </div>
                     <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-theme-xs dark:border-gray-800 dark:bg-white/[0.03]">
                         <span className="text-xs text-gray-500">
-                            Metode Bayar ({sale.payment_type === 'cash' ? 'Tunai' : 'Transfer'})
+                            Metode Bayar ({sale.payment_label})
                         </span>
                         <strong className="mt-1 block text-sm font-bold text-gray-800 dark:text-white">
                             Dibayar {money(sale.amount_paid)} • Kembali {money(sale.amount_paid - sale.total)}
@@ -135,6 +146,7 @@ export default function Sale(props) {
                                     <th className="px-6 py-3.5">Menu Pesanan</th>
                                     <th className="px-6 py-3.5 text-center">Jumlah</th>
                                     <th className="px-6 py-3.5 text-right">Harga Satuan</th>
+                                    <th className="px-6 py-3.5 text-right">Insentif</th>
                                     <th className="px-6 py-3.5">Bahan Resep yang Terpotong</th>
                                 </tr>
                             </thead>
@@ -156,6 +168,26 @@ export default function Sale(props) {
                                         <td className="px-6 py-4 text-center font-bold">{l.quantity} porsi</td>
                                         <td className="whitespace-nowrap px-6 py-4 text-right font-semibold tabular-nums">
                                             {money(l.price)}
+                                            {l.base_price !== null && Number(l.base_price) !== Number(l.price) && (
+                                                <span className="block text-[11px] font-normal text-gray-400">
+                                                    Harga dasar {money(l.base_price)}
+                                                </span>
+                                            )}
+                                        </td>
+                                        <td className="whitespace-nowrap px-6 py-4 text-right text-xs tabular-nums">
+                                            {l.menu_type === 'berat' ? (
+                                                <>
+                                                    <span className="rounded-md bg-orange-100 px-2 py-0.5 font-semibold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">
+                                                        Menu Berat
+                                                    </span>
+                                                    <span className="mt-1 block font-bold text-gray-800 dark:text-white">
+                                                        {money((l.quantity - l.cancelled_quantity) * l.incentive_per_unit)}
+                                                    </span>
+                                                    <span className="block text-gray-400">{money(l.incentive_per_unit)}/porsi</span>
+                                                </>
+                                            ) : (
+                                                <span className="text-gray-400">Snack</span>
+                                            )}
                                         </td>
                                         <td className="px-6 py-4">
                                             <div className="grid gap-2 sm:grid-cols-2">

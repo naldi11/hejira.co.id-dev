@@ -8,7 +8,21 @@ import { input, Errors, money } from './Common';
 const route = window.route;
 const empty = () => ({ product_id: '', quantity: '' });
 
-export default function MenuForm({ menu, ingredients: initial, catalogue: page, selectedIngredients = [], versions }) {
+// Same formula as App\Services\Izzi\Pricing::apply (whole rupiah, no other rounding).
+const channelPrice = (base, c) => Math.floor((Number(base || 0) * (10000 + c.markup_basis_points) + 5000) / 10000) + c.markup_fixed;
+
+export default function MenuForm({
+    menu,
+    ingredients: initial,
+    catalogue: page,
+    selectedIngredients = [],
+    versions,
+    channels = [],
+    channelPrices = {},
+    incentiveDefault = 0,
+    menuTypes = {},
+}) {
+    const overrides = Object.fromEntries(channels.map((c) => [c.code, channelPrices?.[c.code] ?? '']));
     const form = useForm(
         menu
             ? {
@@ -17,9 +31,22 @@ export default function MenuForm({ menu, ingredients: initial, catalogue: page, 
                   category: menu.category,
                   price: menu.price,
                   is_active: Boolean(menu.is_active),
+                  menu_type: menu.menu_type || 'snack',
+                  incentive_amount: menu.incentive_amount ?? '',
+                  channel_prices: overrides,
                   recipe: menu.recipe,
               }
-            : { code: '', name: '', category: '', price: '', is_active: true, recipe: [empty()] },
+            : {
+                  code: '',
+                  name: '',
+                  category: '',
+                  price: '',
+                  is_active: true,
+                  menu_type: 'snack',
+                  incentive_amount: '',
+                  channel_prices: overrides,
+                  recipe: [empty()],
+              },
     );
 
     const { catalogue, ingredients } = useIngredients(
@@ -62,6 +89,13 @@ export default function MenuForm({ menu, ingredients: initial, catalogue: page, 
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
+                        form.transform((d) => ({
+                            ...d,
+                            incentive_amount: d.menu_type === 'berat' && d.incentive_amount !== '' ? Number(d.incentive_amount) : null,
+                            channel_prices: Object.fromEntries(
+                                Object.entries(d.channel_prices || {}).map(([k, v]) => [k, v === '' || v === null ? null : Number(v)]),
+                            ),
+                        }));
                         menu
                             ? form.put(route('izzi.menus.update', menu.id))
                             : form.post(route('izzi.menus.store'));
@@ -120,6 +154,85 @@ export default function MenuForm({ menu, ingredients: initial, catalogue: page, 
                                 />
                             </label>
                         </div>
+
+                        <div className="mt-5 grid gap-4 rounded-xl border border-orange-200 bg-orange-50/40 p-4 sm:grid-cols-2 dark:border-orange-500/20 dark:bg-orange-500/5">
+                            <div>
+                                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Jenis Menu</p>
+                                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                                    {Object.entries(menuTypes).map(([val, label]) => (
+                                        <button
+                                            key={val}
+                                            type="button"
+                                            onClick={() => form.setData('menu_type', val)}
+                                            className={`rounded-lg border px-3 py-2 text-sm font-bold transition ${
+                                                form.data.menu_type === val
+                                                    ? 'border-orange-500 bg-orange-500 text-white'
+                                                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                                            }`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="mt-1.5 text-xs text-gray-500">
+                                    Menu berat (nasi goreng, mie ayam, dll.) mencatat insentif kasir per porsi terjual.
+                                </p>
+                            </div>
+                            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                Insentif Kasir per Porsi (Rp)
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    disabled={form.data.menu_type !== 'berat'}
+                                    placeholder={`Ikuti default: ${money(incentiveDefault)}`}
+                                    className={`${input} mt-1.5 disabled:opacity-40`}
+                                    value={form.data.menu_type === 'berat' ? form.data.incentive_amount : ''}
+                                    onChange={(e) => form.setData('incentive_amount', e.target.value)}
+                                />
+                                <span className="mt-1.5 block text-xs font-normal text-gray-500">
+                                    {form.data.menu_type !== 'berat'
+                                        ? 'Snack tidak mendapat insentif.'
+                                        : form.data.incentive_amount === ''
+                                          ? `Kosongkan untuk memakai nilai default ${money(incentiveDefault)} (diatur di Pengaturan Harga & Insentif).`
+                                          : 'Nilai khusus menu ini menggantikan nilai default.'}
+                                </span>
+                            </label>
+                        </div>
+
+                        {channels.length > 0 && (
+                            <div className="mt-5">
+                                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Harga per Jenis Pesanan</p>
+                                <p className="text-xs text-gray-500">
+                                    Dihitung otomatis dari harga jual + markup di Pengaturan. Isi kolom hanya bila menu ini butuh harga khusus.
+                                </p>
+                                <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                                    {channels.map((c) => (
+                                        <label
+                                            key={c.code}
+                                            className={`rounded-xl border border-gray-200 p-3 text-xs dark:border-gray-700 ${c.is_active ? '' : 'opacity-50'}`}
+                                        >
+                                            <span className="font-bold text-gray-700 dark:text-gray-200">{c.name}</span>
+                                            <span className="block text-gray-500">
+                                                Otomatis: {money(channelPrice(form.data.price, c))}
+                                            </span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="1"
+                                                aria-label={`Harga khusus ${c.name}`}
+                                                placeholder="Harga khusus (opsional)"
+                                                className={`${input} mt-1.5 text-xs`}
+                                                value={form.data.channel_prices?.[c.code] ?? ''}
+                                                onChange={(e) =>
+                                                    form.setData('channel_prices', { ...form.data.channel_prices, [c.code]: e.target.value })
+                                                }
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
 
                         <label className="mt-4 inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700 dark:text-gray-300">
                             <input

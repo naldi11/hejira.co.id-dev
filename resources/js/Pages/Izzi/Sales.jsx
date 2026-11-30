@@ -1,4 +1,4 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import IzziLayout from '@/Layouts/IzziLayout';
 import Icon from '@/Components/Icon';
 import EmptyState from '@/Components/EmptyState';
@@ -71,6 +71,36 @@ export default function Sales(props) {
                             dates
                             placeholder="Cari No. Struk, pelanggan, atau kasir…"
                         />
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                            {[
+                                ['order_type', 'Semua jenis pesanan', props.channels || {}],
+                                ['payment', 'Semua pembayaran', props.paymentMethods || {}],
+                                ...(!isKasir
+                                    ? [['cashier_id', 'Semua kasir', Object.fromEntries((props.cashiers || []).map((c) => [c.id, c.name]))]]
+                                    : []),
+                            ].map(([key, label, options]) => (
+                                <select
+                                    key={key}
+                                    aria-label={label}
+                                    value={props.filters?.[key] || ''}
+                                    onChange={(e) =>
+                                        router.get(route('izzi.sales'), {
+                                            ...props.filters,
+                                            [key]: e.target.value || undefined,
+                                            branch_id: props.branch.id,
+                                        })
+                                    }
+                                    className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                                >
+                                    <option value="">{label}</option>
+                                    {Object.entries(options).map(([val, text]) => (
+                                        <option key={val} value={val}>
+                                            {text}
+                                        </option>
+                                    ))}
+                                </select>
+                            ))}
+                        </div>
                     </div>
 
                     <div className="custom-scrollbar overflow-x-auto">
@@ -80,6 +110,7 @@ export default function Sales(props) {
                                     <th className="px-5 py-3.5">No. Struk</th>
                                     <th className="px-5 py-3.5">Waktu</th>
                                     <th className="px-5 py-3.5">Pelanggan</th>
+                                    <th className="px-5 py-3.5">Pesanan / Bayar</th>
                                     <th className="px-5 py-3.5">Kasir</th>
                                     <th className="px-5 py-3.5 text-center">Status</th>
                                     <th className="px-5 py-3.5 text-right">Penjualan Bersih</th>
@@ -89,7 +120,7 @@ export default function Sales(props) {
                             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                                 {props.sales.data.length === 0 ? (
                                     <EmptyState
-                                        colSpan={7}
+                                        colSpan={8}
                                         icon="receipt_long"
                                         message="Belum ada data transaksi penjualan."
                                     />
@@ -107,6 +138,13 @@ export default function Sales(props) {
                                             </td>
                                             <td className="px-5 py-3.5 font-medium text-gray-700 dark:text-gray-300">
                                                 {s.customer_name || 'Pelanggan Umum'}
+                                                {s.table_number ? (
+                                                    <span className="block text-xs text-gray-400">Meja {s.table_number}</span>
+                                                ) : null}
+                                            </td>
+                                            <td className="px-5 py-3.5 text-xs">
+                                                <span className="font-semibold text-gray-700 dark:text-gray-300">{s.order_label}</span>
+                                                <span className="block text-gray-400">{s.payment_label}</span>
                                             </td>
                                             <td className="px-5 py-3.5 text-xs text-gray-500">
                                                 {s.actor_name}
