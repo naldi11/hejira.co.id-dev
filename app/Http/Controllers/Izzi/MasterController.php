@@ -63,7 +63,7 @@ class MasterController extends Controller
         $request->validate(['search' => 'nullable|string|max:100', 'menu_type' => 'nullable|in:berat,snack']);
         $rows = ListPage::paginate(DB::table('izzi_menus')->when($request->filled('search'), fn ($q) => $q->where(fn ($w) => $w->where('name', 'like', '%'.$request->search.'%')->orWhere('code', 'like', '%'.$request->search.'%')->orWhere('category', 'like', '%'.$request->search.'%')))
             ->when($request->filled('menu_type'), fn ($q) => $q->where('menu_type', $request->menu_type))->orderBy('name'), $request);
-        $pricing = app(Pricing::class); $default = $pricing->incentiveDefault(); $channels = $pricing->channels();
+        $pricing = app(Pricing::class); $default = $pricing->incentiveDefault(); $channels = $pricing->channels()->where('is_platform', true)->values();
         $overrides = $pricing->overrides($rows->getCollection()->pluck('id'));
         $rows->through(fn ($m) => [...(array) $m, 'ingredient_count' => count(json_decode($m->recipe, true)), 'incentive' => $pricing->incentiveFor($m, $default), 'prices' => $pricing->prices($m, $channels, $overrides)]);
         return Inertia::render('Izzi/Menus', ['menus' => $rows, 'filters' => $request->only('search', 'per_page', 'menu_type'), 'menuTypes' => Pricing::MENU_TYPES,
@@ -78,7 +78,7 @@ class MasterController extends Controller
         $ingredients = $this->ingredientQuery()->where('p.status', 'active')->simplePaginate(20);
         $selected = $this->ingredientQuery()->whereIn('p.id', array_column($recipe, 'product_id'))->get();
         $pricing = app(Pricing::class);
-        $channels = $pricing->channels(false)->map(fn ($c) => ['code' => $c->code, 'name' => $c->name, 'markup_basis_points' => (int) $c->markup_basis_points, 'markup_fixed' => (int) $c->markup_fixed, 'is_active' => (bool) $c->is_active])->values();
+        $channels = $pricing->channels(false)->where('is_platform', true)->map(fn ($c) => ['code' => $c->code, 'name' => $c->name, 'markup_basis_points' => (int) $c->markup_basis_points, 'markup_fixed' => (int) $c->markup_fixed, 'is_active' => (bool) $c->is_active])->values();
         $channelPrices = $row ? DB::table('izzi_menu_channel_prices')->where('menu_id', $row->id)->pluck('price', 'channel_code') : collect();
         return Inertia::render('Izzi/MenuForm', ['channels' => $channels, 'channelPrices' => $channelPrices, 'incentiveDefault' => $pricing->incentiveDefault(), 'menuTypes' => Pricing::MENU_TYPES,
             'menu' => $row ? [...(array) $row, 'recipe' => array_map(fn ($i) => [...$i, 'quantity' => Quantity::display($i['quantity'])], $recipe)] : null,

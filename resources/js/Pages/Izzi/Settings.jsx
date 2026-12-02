@@ -28,7 +28,7 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
     const addChannel = () =>
         form.setData('channels', [
             ...form.data.channels,
-            { id: null, code: '', name: '', markup_percent: '0', markup_fixed: 0, is_platform: true, is_active: true },
+            { id: null, code: '', name: '', markup_percent: '0', markup_fixed: 0, is_active: true },
         ]);
 
     const submit = (e) => {
@@ -89,11 +89,12 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                         <div>
                             <h3 className="flex items-center gap-2 font-semibold text-gray-800 dark:text-white">
                                 <Icon name="sell" className="text-[20px] text-brand-500" />
-                                Harga Bertingkat per Jenis Pesanan
+                                Harga Platform (Pesanan Online)
                             </h3>
                             <p className="text-xs text-gray-500">
-                                Harga = harga jual menu + persentase + tambahan nominal. Tanpa pembulatan (hanya ke rupiah
-                                utuh). Contoh dihitung dari harga Rp15.000.
+                                Dipakai saat kasir memilih pembayaran platform di POS. Harga = harga jual menu + persentase +
+                                tambahan nominal, tanpa pembulatan. Tunai, Transfer, dan QRIS selalu memakai harga jual menu.
+                                Contoh dihitung dari harga Rp15.000.
                             </p>
                         </div>
                         {canEdit && (
@@ -103,7 +104,7 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                                 className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300"
                             >
                                 <Icon name="add" className="text-[16px]" />
-                                Tambah Jenis Pesanan
+                                Tambah Platform
                             </button>
                         )}
                     </div>
@@ -114,7 +115,6 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                                     <th className="px-4 py-3">Nama</th>
                                     <th className="px-4 py-3">Tambah (%)</th>
                                     <th className="px-4 py-3">Tambah (Rp)</th>
-                                    <th className="px-4 py-3 text-center">Online/Platform</th>
                                     <th className="px-4 py-3 text-center">Aktif</th>
                                     <th className="px-4 py-3 text-right">Contoh Rp15.000</th>
                                 </tr>
@@ -127,7 +127,7 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                                                 required
                                                 maxLength={60}
                                                 disabled={!canEdit}
-                                                aria-label="Nama jenis pesanan"
+                                                aria-label="Nama platform"
                                                 className={field}
                                                 value={c.name}
                                                 onChange={(e) => setChannel(i, 'name', e.target.value)}
@@ -164,16 +164,6 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                                             <input
                                                 type="checkbox"
                                                 disabled={!canEdit}
-                                                aria-label={`${c.name} pesanan online`}
-                                                checked={c.is_platform}
-                                                onChange={(e) => setChannel(i, 'is_platform', e.target.checked)}
-                                                className="h-4 w-4 rounded border-gray-300 text-brand-500"
-                                            />
-                                        </td>
-                                        <td className="px-4 py-3 text-center">
-                                            <input
-                                                type="checkbox"
-                                                disabled={!canEdit}
                                                 aria-label={`${c.name} aktif`}
                                                 checked={c.is_active}
                                                 onChange={(e) => setChannel(i, 'is_active', e.target.checked)}
@@ -189,8 +179,9 @@ export default function Settings({ canEdit, incentiveDefault, receiptTitle, rece
                         </table>
                     </div>
                     <p className="border-t border-gray-100 px-6 py-3 text-xs text-gray-500 dark:border-gray-800">
-                        Jenis pesanan tidak dapat dihapus agar riwayat transaksi tetap terbaca. Nonaktifkan bila tidak
-                        dipakai. Harga khusus per menu dapat diisi di halaman Edit Menu.
+                        Platform yang aktif muncul sebagai pilihan pembayaran di POS. Platform tidak dapat dihapus agar
+                        riwayat transaksi tetap terbaca; nonaktifkan bila tidak dipakai. Harga khusus per menu dapat diisi
+                        di halaman Edit Menu.
                     </p>
                 </div>
 

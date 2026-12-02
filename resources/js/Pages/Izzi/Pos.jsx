@@ -13,27 +13,25 @@ export default function Pos(props) {
     const [cart, setCart] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('ALL');
     const [showPaymentModal, setShowPaymentModal] = useState(false);
-    const channels = props.channels?.length ? props.channels : [{ code: 'dine_in', name: 'Dine-In', is_platform: false }];
-    const paymentMethods = props.paymentMethods || {};
+    const paymentMethods = props.paymentMethods?.length ? props.paymentMethods : [{ code: 'cash', name: 'Tunai', is_platform: false }];
 
     const form = useForm({
         checkout_key: uuid(),
         branch_id: props.branch.id,
         customer_name: '',
-        payment_type: 'cash',
         amount_paid: '',
         payment_reference: '',
-        payment_method: 'qris',
-        order_type: channels[0].code,
+        payment_method: 'cash',
         table_number: '',
         discount: '',
         items: [],
     });
 
-    const orderType = form.data.order_type;
-    const activeChannel = channels.find((c) => c.code === orderType) || channels[0];
-    // Price follows the selected order type (Dine-In, GoFood, ...); the server re-checks it.
-    const priceOf = (p) => Number(p.prices?.[orderType] ?? p.price);
+    const method = paymentMethods.find((m) => m.code === form.data.payment_method) || paymentMethods[0];
+    const isCash = method.code === 'cash';
+    // The payment decides the price: GoFood/GrabFood/ShopeeFood use their platform price, the rest the normal price.
+    // The server re-checks every price.
+    const priceOf = (p) => Number((method.is_platform ? p.prices?.[method.code] : null) ?? p.price);
     const lines = cart.map((i) => ({ ...i, price: priceOf(i) }));
     const subtotal = lines.reduce((n, i) => n + i.price * i.quantity, 0);
     const discount = Math.min(Math.max(0, Math.floor(Number(form.data.discount) || 0)), subtotal);
@@ -41,18 +39,9 @@ export default function Pos(props) {
     const totalQty = cart.reduce((n, i) => n + Number(i.quantity || 0), 0);
     const heavyQty = cart.reduce((n, i) => n + (i.menu_type === 'berat' ? Number(i.quantity || 0) : 0), 0);
 
-    const chooseOrderType = (code) => {
-        const channel = channels.find((c) => c.code === code);
-        form.setData((d) => ({
-            ...d,
-            order_type: code,
-            table_number: channel?.is_platform ? '' : d.table_number,
-            ...(channel?.is_platform
-                ? { payment_type: 'transfer', payment_method: 'platform' }
-                : d.payment_method === 'platform'
-                  ? { payment_type: 'cash', payment_method: 'qris' }
-                  : {}),
-        }));
+    const choosePayment = (code) => {
+        const next = paymentMethods.find((m) => m.code === code);
+        form.setData((d) => ({ ...d, payment_method: code, table_number: next?.is_platform ? '' : d.table_number }));
     };
 
     const categories = useMemo(() => {
@@ -87,7 +76,7 @@ export default function Pos(props) {
             ),
         );
 
-    const paid = form.data.payment_type === 'transfer' ? total : Number(form.data.amount_paid);
+    const paid = isCash ? Number(form.data.amount_paid) : total;
     const change = Math.max(0, paid - total);
 
     const openPayment = () => {
@@ -104,8 +93,7 @@ export default function Pos(props) {
             ...d,
             amount_paid: paid,
             discount,
-            payment_method: d.payment_type === 'cash' ? null : d.payment_method,
-            payment_reference: d.payment_type === 'cash' ? '' : d.payment_reference,
+            payment_reference: isCash ? '' : d.payment_reference,
             items: lines.map((i) => ({ menu_id: i.id, quantity: i.quantity, price: i.price })),
         }));
         form.post(route('izzi.checkout'), {
@@ -116,11 +104,9 @@ export default function Pos(props) {
                     checkout_key: uuid(),
                     branch_id: props.branch.id,
                     customer_name: '',
-                    payment_type: 'cash',
                     amount_paid: '',
                     payment_reference: '',
-                    payment_method: 'qris',
-                    order_type: channels[0].code,
+                    payment_method: 'cash',
                     table_number: '',
                     discount: '',
                     items: [],
@@ -312,31 +298,31 @@ export default function Pos(props) {
 
                     {/* RIGHT: Total Display + Cart */}
                     <div className="space-y-4 lg:col-span-4">
-                        {/* Jenis pesanan menentukan harga (harga bertingkat platform) */}
+                        {/* Pembayaran menentukan harga: GoFood/GrabFood/ShopeeFood memakai harga platform */}
                         <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-theme-xs dark:border-gray-800 dark:bg-gray-900">
                             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                                Jenis Pesanan
+                                Pembayaran
                             </p>
                             <div className="grid grid-cols-3 gap-1.5">
-                                {channels.map((c) => (
+                                {paymentMethods.map((m) => (
                                     <button
-                                        key={c.code}
+                                        key={m.code}
                                         type="button"
                                         disabled={form.processing}
-                                        onClick={() => chooseOrderType(c.code)}
+                                        onClick={() => choosePayment(m.code)}
                                         className={`rounded-lg border px-2 py-2 text-xs font-bold transition ${
-                                            orderType === c.code
+                                            method.code === m.code
                                                 ? 'border-brand-500 bg-brand-500 text-white'
                                                 : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
                                         }`}
                                     >
-                                        {c.name}
+                                        {m.name}
                                     </button>
                                 ))}
                             </div>
-                            {activeChannel?.is_platform && (
+                            {method.is_platform && (
                                 <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">
-                                    Harga {activeChannel.name} dipakai untuk semua menu di keranjang.
+                                    Harga {method.name} dipakai untuk semua menu di keranjang.
                                 </p>
                             )}
                         </div>
@@ -353,7 +339,7 @@ export default function Pos(props) {
                                 {money(total)}
                             </span>
                             <span className="text-xs text-gray-400">
-                                {activeChannel?.name} • {cart.length} jenis menu • {totalQty} porsi
+                                {method.name} • {cart.length} jenis menu • {totalQty} porsi
                                 {heavyQty > 0 ? ` • ${heavyQty} menu berat` : ''}
                             </span>
                         </div>
@@ -460,7 +446,7 @@ export default function Pos(props) {
                                         maxLength="20"
                                         aria-label="Nomor meja"
                                         placeholder="No Meja"
-                                        disabled={activeChannel?.is_platform}
+                                        disabled={method.is_platform}
                                         value={form.data.table_number}
                                         onChange={(e) => form.setData('table_number', e.target.value)}
                                         className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -519,7 +505,7 @@ export default function Pos(props) {
                         <div>
                             <h3 className="text-lg font-bold text-gray-900 dark:text-white">Penyelesaian Pembayaran</h3>
                             <p className="text-xs text-gray-500">
-                                {activeChannel?.name} • {cart.length} menu ({totalQty} porsi)
+                                {method.name} • {cart.length} menu ({totalQty} porsi)
                                 {form.data.table_number ? ` • Meja ${form.data.table_number}` : ''}
                                 {form.data.customer_name ? ` • Pelanggan: ${form.data.customer_name}` : ''}
                             </p>
@@ -550,29 +536,30 @@ export default function Pos(props) {
                             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-gray-500">
                                 Metode Pembayaran
                             </label>
-                            <div className="grid grid-cols-2 gap-2.5">
-                                {[
-                                    ['cash', 'Tunai (Laci Kasir)', 'payments'],
-                                    ['transfer', 'Non Tunai', 'credit_card'],
-                                ].map(([val, label, ic]) => (
+                            <div className="grid grid-cols-3 gap-2">
+                                {paymentMethods.map((m) => (
                                     <button
-                                        key={val}
+                                        key={m.code}
                                         type="button"
-                                        onClick={() => form.setData('payment_type', val)}
-                                        className={`flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-bold transition ${
-                                            form.data.payment_type === val
+                                        onClick={() => choosePayment(m.code)}
+                                        className={`rounded-xl border p-2.5 text-sm font-bold transition ${
+                                            method.code === m.code
                                                 ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
                                                 : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
                                         }`}
                                     >
-                                        <Icon name={ic} className="text-[18px]" />
-                                        <span>{label}</span>
+                                        {m.name}
                                     </button>
                                 ))}
                             </div>
+                            {method.is_platform && (
+                                <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+                                    Memakai harga {method.name}; total di atas sudah menyesuaikan.
+                                </p>
+                            )}
                         </div>
 
-                        {form.data.payment_type === 'cash' ? (
+                        {isCash ? (
                             <div className="space-y-3">
                                 <div>
                                     <label className="mb-1 block text-sm font-semibold text-gray-700 dark:text-gray-300">
@@ -621,31 +608,15 @@ export default function Pos(props) {
                             </div>
                         ) : (
                             <div className="space-y-2">
-                                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
-                                    Jenis Non Tunai
-                                </label>
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                                    {Object.entries(paymentMethods).map(([val, label]) => (
-                                        <button
-                                            key={val}
-                                            type="button"
-                                            onClick={() => form.setData('payment_method', val)}
-                                            className={`rounded-lg border px-2 py-2 text-xs font-bold transition ${
-                                                form.data.payment_method === val
-                                                    ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                                                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300'
-                                            }`}
-                                        >
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
+                                <p className="rounded-xl bg-gray-50 px-4 py-3 text-sm text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                    Dibayar pas lewat <strong>{method.name}</strong>: {money(total)}
+                                </p>
                                 <label className="block pt-1 text-sm font-semibold text-gray-700 dark:text-gray-300">
                                     Keterangan (opsional, tercetak di struk)
                                 </label>
                                 <input
                                     maxLength="255"
-                                    placeholder="Contoh: qr / BCA / ID pesanan GoFood"
+                                    placeholder={method.is_platform ? `Contoh: ID pesanan ${method.name}` : 'Contoh: BCA / ref QRIS'}
                                     value={form.data.payment_reference}
                                     onChange={(e) => form.setData('payment_reference', e.target.value)}
                                     className="w-full rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
