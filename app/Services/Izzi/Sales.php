@@ -24,9 +24,11 @@ class Sales
         return $this->checkout->run(IzziSale::class, $data, function () use ($data, $user, $branch) {
             $shift = $this->shift($user, $branch->id);
             $menus = DB::table('izzi_menus')->whereIn('id', collect($data['items'])->pluck('menu_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            $pricing = app(Pricing::class); $orderType = $data['order_type'] ?? ($pricing->channels()->first()->code ?? 'dine_in');
-            $channel = $pricing->channel($orderType);
-            if (!$channel || !$channel->is_active) throw ValidationException::withMessages(['order_type' => 'Jenis pesanan tidak aktif. Muat ulang halaman kasir.']);
+            // The payment decides the price: platform payments use that platform's price, the rest the normal price.
+            $pricing = app(Pricing::class);
+            if (!array_key_exists($data['payment_method'], $pricing->paymentMethods())) throw ValidationException::withMessages(['payment_method' => 'Metode pembayaran tidak aktif. Muat ulang halaman kasir.']);
+            $channel = $pricing->channelForPayment($data['payment_method']);
+            if (!$channel) throw ValidationException::withMessages(['payment_method' => 'Harga normal belum disiapkan. Hubungi admin.']);
             $overrides = $pricing->overrides($menus->keys()); $incentiveDefault = $pricing->incentiveDefault();
             $required = []; $subtotal = 0; $prices = [];
             foreach ($data['items'] as $item) {
@@ -56,7 +58,7 @@ class Sales
                 'number' => $this->inventory->number('sale', now('Asia/Jakarta')->toDateString()), 'branch_id' => $branch->id, 'branch_name' => $branch->name,
                 'shift_id' => $shift->id, 'total' => $total, 'net_total' => $total, 'subtotal' => $subtotal, 'discount' => $discount, 'status' => 'completed',
                 'customer_name' => $data['customer_name'] ?? null, 'order_type' => $channel->code, 'table_number' => $data['table_number'] ?? null,
-                'payment_type' => $data['payment_type'], 'payment_method' => $data['payment_type'] === 'cash' ? null : ($data['payment_method'] ?? 'transfer'), 'amount_paid' => $data['amount_paid'], 'payment_reference' => $data['payment_reference'] ?? null,
+                'payment_type' => $data['payment_type'], 'payment_method' => $data['payment_method'], 'amount_paid' => $data['amount_paid'], 'payment_reference' => $data['payment_reference'] ?? null,
                 'created_by' => $user->id, 'actor_name' => $user->name, 'created_at' => now()]);
             foreach ($data['items'] as $item) {
                 $menu = $menus[$item['menu_id']];
@@ -138,6 +140,19 @@ class Sales
             $this->logger->log('void', 'izzi_pos', $sale->number.' · '.$data['reason'], null, null, ['refund' => $refund, 'restored' => $restore, 'wasted' => $waste]);
             return $cancelId;
         }, 3);
+    }
+
+    /** Net sales of a shift per payment method, e.g. [['method' => 'qris', 'label' => 'QRIS', 'total' => 45000, 'transactions' => 2]]. */
+    public function methodSummary(CashierShift $shift): array
+    {
+        $pricing = app(Pricing::class); $labels = $pricing->methodLabels();
+        $rows = DB::table('izzi_sales')->where('shift_id', $shift->id)
+            ->selectRaw("CASE WHEN payment_type = 'cash' THEN 'cash' ELSE COALESCE(payment_method, 'transfer') END as method, COUNT(*) as transactions, SUM(net_total) as total")
+            ->groupByRaw("CASE WHEN payment_type = 'cash' THEN 'cash' ELSE COALESCE(payment_method, 'transfer') END")->get()->keyBy('method');
+        $order = array_keys($pricing->paymentMethods() + $labels);
+        return collect($order)->filter(fn ($m) => $rows->has($m) || array_key_exists($m, Pricing::BASE_PAYMENTS))
+            ->map(fn ($m) => ['method' => $m, 'label' => $pricing->labelFor($m, null, $labels), 'transactions' => (int) ($rows[$m]->transactions ?? 0), 'total' => (int) ($rows[$m]->total ?? 0)])
+            ->values()->all();
     }
 
     public function shiftSummary(CashierShift $shift): array

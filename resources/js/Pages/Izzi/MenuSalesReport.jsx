@@ -50,7 +50,8 @@ function TypeBadge({ type, menuTypes }) {
 }
 
 export default function MenuSalesReport(props) {
-    const { filters, summary, channels = {}, menuTypes = {}, isCashier } = props;
+    const { filters, summary, channels = {}, menuTypes = {}, paymentLabels = {}, isCashier } = props;
+    const payLabel = (method, type) => (method ? paymentLabels[method] || method : type === 'cash' ? 'Tunai' : 'Non Tunai');
     const [form, setForm] = useState({
         search: filters.search || '',
         date_from: filters.date_from || '',
@@ -59,6 +60,7 @@ export default function MenuSalesReport(props) {
         menu_id: filters.menu_id || '',
         menu_type: filters.menu_type || '',
         order_type: filters.order_type || '',
+        payment: filters.payment || '',
         branch_id: filters.branch_id || '',
         per_page: filters.per_page || '20',
     });
@@ -205,8 +207,21 @@ export default function MenuSalesReport(props) {
                             onChange={(e) => setForm({ ...form, order_type: e.target.value })}
                             className={control}
                         >
-                            <option value="">Semua jenis pesanan</option>
+                            <option value="">Semua harga (normal & platform)</option>
                             {Object.entries(channels).map(([v, l]) => (
+                                <option key={v} value={v}>
+                                    {l}
+                                </option>
+                            ))}
+                        </select>
+                        <select
+                            aria-label="Pembayaran"
+                            value={form.payment}
+                            onChange={(e) => setForm({ ...form, payment: e.target.value })}
+                            className={control}
+                        >
+                            <option value="">Semua pembayaran</option>
+                            {Object.entries(paymentLabels).map(([v, l]) => (
                                 <option key={v} value={v}>
                                     {l}
                                 </option>
@@ -250,6 +265,19 @@ export default function MenuSalesReport(props) {
                     <Stat label="Total insentif" value={money(summary.incentive)} tone="orange" hint="Hanya pencatatan" />
                     <Stat label="Omzet menu" value={money(summary.revenue)} tone="emerald" hint="Sebelum diskon struk" />
                 </div>
+                {summary.payments?.length > 0 && (
+                    <div className="flex flex-wrap gap-2 text-xs">
+                        {summary.payments.map((p) => (
+                            <span key={p.method} className="rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-1.5 dark:border-emerald-500/20 dark:bg-emerald-500/10">
+                                <strong className="text-gray-700 dark:text-gray-200">{payLabel(p.method, null)}</strong>
+                                <span className="text-gray-500">
+                                    {' '}
+                                    • {num(p.transactions)} trx • {money(p.revenue)}
+                                </span>
+                            </span>
+                        ))}
+                    </div>
+                )}
                 {summary.channels?.length > 0 && (
                     <div className="flex flex-wrap gap-2 text-xs">
                         {summary.channels.map((c) => (
@@ -294,7 +322,7 @@ export default function MenuSalesReport(props) {
                                             <th className={th}>No. Struk</th>
                                             <th className={th}>Kasir</th>
                                             <th className={th}>Menu</th>
-                                            <th className={th}>Pesanan</th>
+                                            <th className={th}>Pembayaran</th>
                                             <th className={`${th} text-right`}>Qty</th>
                                             <th className={`${th} text-right`}>Harga</th>
                                             <th className={`${th} text-right`}>Omzet</th>
@@ -326,7 +354,8 @@ export default function MenuSalesReport(props) {
                                                         <TypeBadge type={r.menu_type} menuTypes={menuTypes} />
                                                     </td>
                                                     <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-400">
-                                                        {channels[r.order_type] || r.order_type}
+                                                        {payLabel(r.payment_method, r.payment_type)}
+                                                        <span className="block text-gray-400">Harga {channels[r.order_type] || r.order_type}</span>
                                                         {r.table_number ? <span className="block text-gray-400">Meja {r.table_number}</span> : null}
                                                     </td>
                                                     <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">

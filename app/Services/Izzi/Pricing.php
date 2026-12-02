@@ -12,10 +12,14 @@ use Illuminate\Support\Facades\DB;
  */
 class Pricing
 {
-    public const PAYMENT_METHODS = [
-        'debit_card' => 'Debit Card', 'credit_card' => 'Kartu Kredit', 'qris' => 'QRIS',
-        'transfer' => 'Transfer', 'platform' => 'Saldo Platform',
-    ];
+    /** Payments offered at the till; active platform channels (GoFood, ...) are appended. */
+    public const BASE_PAYMENTS = ['cash' => 'Tunai', 'transfer' => 'Transfer', 'qris' => 'QRIS'];
+
+    /** Methods no longer offered, kept so older sales keep their label. */
+    public const LEGACY_METHODS = ['debit_card' => 'Debit Card', 'credit_card' => 'Kartu Kredit', 'platform' => 'Saldo Platform'];
+
+    /** The normal-price channel used for cash, transfer and QRIS sales. */
+    public const NORMAL_CHANNEL = 'dine_in';
 
     public const MENU_TYPES = ['berat' => 'Menu Berat', 'snack' => 'Snack / Cemilan'];
 
@@ -74,8 +78,29 @@ class Pricing
         return $menu->incentive_amount !== null ? (int) $menu->incentive_amount : ($default ?? $this->incentiveDefault());
     }
 
-    public static function methodLabel(?string $method): string
+    /** ['cash' => 'Tunai', 'transfer' => 'Transfer', 'qris' => 'QRIS', 'gofood' => 'GoFood', ...] */
+    public function paymentMethods(): array
     {
-        return self::PAYMENT_METHODS[$method] ?? 'Non Tunai';
+        return self::BASE_PAYMENTS + $this->channels()->where('is_platform', true)->pluck('name', 'code')->all();
+    }
+
+    /** Platform payments use that platform's price; every other payment uses the normal price. */
+    public function channelForPayment(string $method): ?object
+    {
+        $platform = DB::table('izzi_price_channels')->where('code', $method)->where('is_platform', true)->where('is_active', true)->first();
+        return $platform ?? $this->channel(self::NORMAL_CHANNEL);
+    }
+
+    /** Every label a stored sale can carry, including retired methods and inactive platforms. */
+    public function methodLabels(): array
+    {
+        return self::BASE_PAYMENTS + $this->channels(false)->where('is_platform', true)->pluck('name', 'code')->all() + self::LEGACY_METHODS;
+    }
+
+    /** Label for a stored sale; sales saved before methods were recorded only know cash vs non-cash. */
+    public function labelFor(?string $method, ?string $type, ?array $labels = null): string
+    {
+        if ($method === null) return $type === 'cash' ? 'Tunai' : 'Non Tunai';
+        return ($labels ?? $this->methodLabels())[$method] ?? $method;
     }
 }

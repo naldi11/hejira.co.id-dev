@@ -55,7 +55,7 @@ export default function Sale(props) {
                         </div>
                         <p className="mt-0.5 text-xs text-gray-500">
                             {sale.branch_name} • {sale.time} • Kasir: <strong>{sale.actor_name}</strong> • Pelanggan:{' '}
-                            <strong>{sale.customer_name || 'Pelanggan Umum'}</strong> • Pesanan: <strong>{sale.order_label}</strong>
+                            <strong>{sale.customer_name || 'Pelanggan Umum'}</strong> • Pembayaran: <strong>{sale.payment_label}</strong>
                             {sale.table_number ? (
                                 <>
                                     {' '}

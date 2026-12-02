@@ -75,6 +75,25 @@ export default function Shifts(props) {
                                             </strong>
                                         </div>
                                     </div>
+                                    {props.payment_breakdown?.length > 0 && (
+                                        <div className="mt-3 flex flex-wrap gap-2">
+                                            {props.payment_breakdown.map((p) => (
+                                                <span
+                                                    key={p.method}
+                                                    className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
+                                                >
+                                                    <strong className="text-gray-700 dark:text-gray-200">{p.label}</strong>
+                                                    <span className="text-gray-500">
+                                                        {' '}
+                                                        • {p.transactions} trx • {money(p.total)}
+                                                    </span>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <p className="mt-1 text-[11px] text-gray-500">
+                                        Hanya penjualan Tunai yang masuk ke uang laci. Transfer, QRIS, dan pesanan online dicatat terpisah.
+                                    </p>
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2.5">

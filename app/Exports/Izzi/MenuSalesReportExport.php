@@ -22,12 +22,14 @@ class MenuSalesReportExport implements WithMultipleSheets
         protected string $dateFrom,
         protected string $dateTo,
         protected CarbonInterface $generatedAt,
+        protected array $paymentLabels = [],
     ) {}
 
     public function sheets(): array
     {
         $type = fn ($t) => Pricing::MENU_TYPES[$t] ?? $t;
         $channel = fn ($c) => $this->channels[$c] ?? $c;
+        $payment = fn ($method, $type) => $method === null ? ($type === 'cash' ? 'Tunai' : 'Non Tunai') : ($this->paymentLabels[$method] ?? $method);
         $meta = [
             ['LAPORAN PENJUALAN MENU & INSENTIF IZZI KEBAB'],
             ['Cabang', $this->branchName],
@@ -50,18 +52,21 @@ class MenuSalesReportExport implements WithMultipleSheets
             [''],
             ['Jenis Pesanan', 'Porsi Bersih', 'Omzet'],
             ...collect($this->summary['channels'])->map(fn ($c) => [$channel($c->order_type), (int) $c->net_quantity, (int) $c->revenue])->all(),
+            [''],
+            ['Pembayaran', 'Transaksi', 'Omzet'],
+            ...collect($this->summary['payments'] ?? [])->map(fn ($p) => [$payment($p->method, null), (int) $p->transactions, (int) $p->revenue])->all(),
         ];
 
         return [
             new ReportSheet('Ringkasan', $summary, 7, ['A' => 34, 'B' => 22, 'C' => 18], ['C'], [], ['B14', 'B15'], false),
             new ReportSheet('Rincian', [...$meta,
-                ['Waktu (WIB)', 'No Struk', 'Cabang', 'Kasir', 'Jenis Pesanan', 'No Meja', 'Kode Menu', 'Menu', 'Jenis Menu', 'Qty', 'Batal', 'Qty Bersih', 'Harga', 'Omzet', 'Insentif/Porsi', 'Total Insentif'],
+                ['Waktu (WIB)', 'No Struk', 'Cabang', 'Kasir', 'Jenis Pesanan', 'Pembayaran', 'No Meja', 'Kode Menu', 'Menu', 'Jenis Menu', 'Qty', 'Batal', 'Qty Bersih', 'Harga', 'Omzet', 'Insentif/Porsi', 'Total Insentif'],
                 ...$this->detail->map(fn ($r) => [Carbon::parse($r->created_at)->timezone('Asia/Jakarta')->format('d/m/Y H:i:s'), $r->number, $r->branch_name, $r->actor_name,
-                    $channel($r->order_type), (string) $r->table_number, $r->menu_code, $r->menu_name, $type($r->menu_type), (int) $r->quantity, (int) $r->cancelled_quantity,
+                    $channel($r->order_type), $payment($r->payment_method, $r->payment_type), (string) $r->table_number, $r->menu_code, $r->menu_name, $type($r->menu_type), (int) $r->quantity, (int) $r->cancelled_quantity,
                     (int) $r->net_quantity, (int) $r->price, (int) $r->revenue, (int) $r->incentive_per_unit, (int) $r->incentive])->all(),
-                ['TOTAL', '', '', '', '', '', '', '', '', $this->summary['quantity'], $this->summary['cancelled_quantity'], $this->summary['net_quantity'], '', $this->summary['revenue'], '', $this->summary['incentive']],
-            ], 7, ['A' => 20, 'B' => 24, 'C' => 18, 'D' => 18, 'E' => 14, 'F' => 9, 'G' => 14, 'H' => 30, 'I' => 16, 'J' => 8, 'K' => 8, 'L' => 11, 'M' => 13, 'N' => 14, 'O' => 14, 'P' => 15],
-                ['M', 'N', 'O', 'P'], ['B', 'C', 'D', 'F', 'G', 'H']),
+                ['TOTAL', '', '', '', '', '', '', '', '', '', $this->summary['quantity'], $this->summary['cancelled_quantity'], $this->summary['net_quantity'], '', $this->summary['revenue'], '', $this->summary['incentive']],
+            ], 7, ['A' => 20, 'B' => 24, 'C' => 18, 'D' => 18, 'E' => 14, 'F' => 14, 'G' => 9, 'H' => 14, 'I' => 30, 'J' => 16, 'K' => 8, 'L' => 8, 'M' => 11, 'N' => 13, 'O' => 14, 'P' => 14, 'Q' => 15],
+                ['N', 'O', 'P', 'Q'], ['B', 'C', 'D', 'F', 'G', 'H', 'I']),
             new ReportSheet('Per Kasir', [...$meta,
                 ['Kasir', 'Transaksi', 'Porsi Bersih', 'Porsi Menu Berat', 'Omzet Menu', 'Total Insentif'],
                 ...$this->cashiers->map(fn ($r) => [$r->name, (int) $r->transactions, (int) $r->net_quantity, (int) $r->heavy_quantity, (int) $r->revenue, (int) $r->incentive])->all(),

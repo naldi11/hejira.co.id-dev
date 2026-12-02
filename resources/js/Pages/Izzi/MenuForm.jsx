@@ -202,9 +202,9 @@ export default function MenuForm({
 
                         {channels.length > 0 && (
                             <div className="mt-5">
-                                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Harga per Jenis Pesanan</p>
+                                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Harga per Platform (Pesanan Online)</p>
                                 <p className="text-xs text-gray-500">
-                                    Dihitung otomatis dari harga jual + markup di Pengaturan. Isi kolom hanya bila menu ini butuh harga khusus.
+                                    Tunai, Transfer, dan QRIS memakai harga jual di atas. Harga platform dihitung otomatis dari markup di Pengaturan; isi kolom hanya bila menu ini butuh harga khusus.
                                 </p>
                                 <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                                     {channels.map((c) => (

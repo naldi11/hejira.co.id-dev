@@ -73,7 +73,6 @@ export default function Sales(props) {
                         />
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                             {[
-                                ['order_type', 'Semua jenis pesanan', props.channels || {}],
                                 ['payment', 'Semua pembayaran', props.paymentMethods || {}],
                                 ...(!isKasir
                                     ? [['cashier_id', 'Semua kasir', Object.fromEntries((props.cashiers || []).map((c) => [c.id, c.name]))]]
@@ -110,7 +109,7 @@ export default function Sales(props) {
                                     <th className="px-5 py-3.5">No. Struk</th>
                                     <th className="px-5 py-3.5">Waktu</th>
                                     <th className="px-5 py-3.5">Pelanggan</th>
-                                    <th className="px-5 py-3.5">Pesanan / Bayar</th>
+                                    <th className="px-5 py-3.5">Pembayaran</th>
                                     <th className="px-5 py-3.5">Kasir</th>
                                     <th className="px-5 py-3.5 text-center">Status</th>
                                     <th className="px-5 py-3.5 text-right">Penjualan Bersih</th>
@@ -143,8 +142,10 @@ export default function Sales(props) {
                                                 ) : null}
                                             </td>
                                             <td className="px-5 py-3.5 text-xs">
-                                                <span className="font-semibold text-gray-700 dark:text-gray-300">{s.order_label}</span>
-                                                <span className="block text-gray-400">{s.payment_label}</span>
+                                                <span className="font-semibold text-gray-700 dark:text-gray-300">{s.payment_label}</span>
+                                                {Number(s.discount) > 0 && (
+                                                    <span className="block text-gray-400">Diskon {money(s.discount)}</span>
+                                                )}
                                             </td>
                                             <td className="px-5 py-3.5 text-xs text-gray-500">
                                                 {s.actor_name}

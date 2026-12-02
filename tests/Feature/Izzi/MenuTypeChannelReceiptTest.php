@@ -70,11 +70,14 @@ class MenuTypeChannelReceiptTest extends TestCase
 
     private function sell(array $items, array $extra = [], ?User $cashier = null)
     {
-        $order = $extra['order_type'] ?? 'dine_in';
-        $channel = DB::table('izzi_price_channels')->where('code', $order)->first();
+        // The payment decides the price, exactly like the POS screen does.
+        $method = $extra['payment_method'] ?? $extra['payment_type'] ?? 'cash';
         $pricing = app(Pricing::class);
-        $payload = ['checkout_key' => (string) Str::uuid(), 'branch_id' => $this->branch->id, 'payment_type' => 'cash', 'amount_paid' => 1000000,
-            'items' => array_map(fn ($i) => ['menu_id' => $i[0], 'quantity' => $i[1], 'price' => $i[2] ?? $pricing->price(DB::table('izzi_menus')->find($i[0]), $channel)], $items), ...$extra];
+        $channel = $pricing->channelForPayment($method);
+        $lines = array_map(fn ($i) => ['menu_id' => $i[0], 'quantity' => $i[1], 'price' => $i[2] ?? $pricing->price(DB::table('izzi_menus')->find($i[0]), $channel)], $items);
+        $total = array_sum(array_map(fn ($l) => $l['price'] * $l['quantity'], $lines)) - (int) ($extra['discount'] ?? 0);
+        $payload = ['checkout_key' => (string) Str::uuid(), 'branch_id' => $this->branch->id, 'payment_method' => $method,
+            'amount_paid' => $method === 'cash' ? 1000000 : $total, 'items' => $lines, ...$extra];
         return $this->as($cashier ?? $this->cashier)->post(route('izzi.checkout'), $payload);
     }
 
@@ -88,12 +91,13 @@ class MenuTypeChannelReceiptTest extends TestCase
         $m = $this->menu('Pangsit Rebus', 15000);
         $this->openShift();
         $this->as($this->cashier)->get(route('izzi.pos'))->assertInertia(fn (Assert $p) => $p->component('Izzi/Pos')
-            ->where('products.0.prices.dine_in', 15000)->where('products.0.prices.gofood', 19000)
-            ->where('products.0.prices.grabfood', 19500)->where('products.0.prices.shopeefood', 18750)->has('channels', 5));
+            ->where('products.0.prices.gofood', 19000)
+            ->where('products.0.prices.grabfood', 19500)->where('products.0.prices.shopeefood', 18750)->where('products.0.price', 15000)
+            ->where('paymentMethods', fn ($m) => collect($m)->pluck('code')->all() === ['cash', 'transfer', 'qris', 'gofood', 'grabfood', 'shopeefood']));
 
-        $this->sell([[$m, 1, 15000]], ['order_type' => 'gofood'])->assertSessionHasErrors('items');
+        $this->sell([[$m, 1, 15000]], ['payment_method' => 'gofood'])->assertSessionHasErrors('items');
         $this->assertDatabaseCount('izzi_sales', 0);
-        $this->sell([[$m, 2]], ['order_type' => 'shopeefood'])->assertSessionHasNoErrors();
+        $this->sell([[$m, 2]], ['payment_method' => 'shopeefood'])->assertSessionHasNoErrors();
         $sale = $this->lastSale();
         $this->assertSame('shopeefood', $sale->order_type);
         $this->assertSame(37500, (int) $sale->total);
@@ -104,7 +108,7 @@ class MenuTypeChannelReceiptTest extends TestCase
     {
         $m = $this->menu('Jumbo Kebab', 20000, 'snack', ['channel_prices' => ['grabfood' => 27000]]);
         $this->openShift();
-        $this->sell([[$m, 1]], ['order_type' => 'grabfood'])->assertSessionHasNoErrors();
+        $this->sell([[$m, 1]], ['payment_method' => 'grabfood'])->assertSessionHasNoErrors();
         $this->assertSame(27000, (int) $this->lastSale()->total);
 
         $channels = $this->as($this->admin)->get(route('izzi.settings'))->viewData('page')['props']['channels'];
@@ -114,7 +118,7 @@ class MenuTypeChannelReceiptTest extends TestCase
             'channels' => [...$channels, ['id' => null, 'name' => 'Maxim Food', 'markup_percent' => '12.5', 'markup_fixed' => 0, 'is_platform' => true, 'is_active' => true]]])->assertSessionHasNoErrors();
         $this->assertSame(1000, (int) DB::table('izzi_price_channels')->where('code', 'gofood')->value('markup_basis_points'));
         $this->assertSame(1250, (int) DB::table('izzi_price_channels')->where('code', 'maxim_food')->value('markup_basis_points'));
-        $this->sell([[$m, 1]], ['order_type' => 'gofood'])->assertSessionHasNoErrors();
+        $this->sell([[$m, 1]], ['payment_method' => 'gofood'])->assertSessionHasNoErrors();
         $this->assertSame(22500, (int) $this->lastSale()->total);
         $this->assertDatabaseHas('master_activity_logs', ['module' => 'izzi_settings', 'user_id' => $this->admin->id]);
 
@@ -164,18 +168,49 @@ class MenuTypeChannelReceiptTest extends TestCase
         $this->assertSame(40000, (int) DB::table('izzi_cancellations')->sum('refund_amount'));
     }
 
-    public function test_detailed_non_cash_method_stays_out_of_cash_drawer(): void
+    public function test_six_payment_methods_price_and_cash_drawer(): void
+    {
+        $m = $this->menu('Pangsit Rebus', 15000);
+        $this->openShift();
+        $this->sell([[$m, 1]], ['payment_method' => 'debit_card'])->assertSessionHasErrors('payment_method');
+        $this->sell([[$m, 1]], ['payment_method' => 'voucher'])->assertSessionHasErrors('payment_method');
+        $this->sell([[$m, 1, 19000]], ['payment_method' => 'qris'])->assertSessionHasErrors('items'); // QRIS uses the normal price
+        $this->sell([[$m, 1, 15000]], ['payment_method' => 'gofood'])->assertSessionHasErrors('items'); // GoFood uses the GoFood price
+        $this->sell([[$m, 1]], ['payment_method' => 'qris', 'amount_paid' => 20000])->assertSessionHasErrors('amount_paid'); // non-cash must be exact
+        $this->assertDatabaseCount('izzi_sales', 0);
+
+        $expected = ['cash' => [15000, 'dine_in', 'cash'], 'transfer' => [15000, 'dine_in', 'transfer'], 'qris' => [15000, 'dine_in', 'transfer'],
+            'gofood' => [19000, 'gofood', 'transfer'], 'grabfood' => [19500, 'grabfood', 'transfer'], 'shopeefood' => [18750, 'shopeefood', 'transfer']];
+        foreach ($expected as $method => [$total, $order, $type]) {
+            $this->sell([[$m, 1]], ['payment_method' => $method, 'payment_reference' => 'REF-'.$method])->assertSessionHasNoErrors();
+            $sale = $this->lastSale();
+            $this->assertSame([$method, $type, $order, $total], [$sale->payment_method, $sale->payment_type, $sale->order_type, (int) $sale->total], $method);
+        }
+        // Discount still works with any payment.
+        $this->sell([[$m, 2]], ['payment_method' => 'gofood', 'discount' => 3000])->assertSessionHasNoErrors();
+        $this->assertSame([38000, 3000, 35000], [(int) $this->lastSale()->subtotal, (int) $this->lastSale()->discount, (int) $this->lastSale()->total]);
+
+        // Only cash goes into the drawer; the shift shows every method separately.
+        $this->as($this->cashier)->get(route('izzi.shifts'))->assertInertia(fn (Assert $p) => $p->where('cash_sales', 15000)
+            ->where('payment_breakdown', fn ($rows) => collect($rows)->pluck('total', 'label')->all() === ['Tunai' => 15000, 'Transfer' => 15000, 'QRIS' => 15000, 'GoFood' => 54000, 'GrabFood' => 19500, 'ShopeeFood' => 18750]));
+        $this->as($this->admin)->get(route('izzi.sales', ['payment' => 'gofood']))->assertInertia(fn (Assert $p) => $p->where('summary.transactions', 2)
+            ->where('sales.data.0.payment_label', 'GoFood'));
+        $this->get(route('izzi.reports.menu-sales', ['payment' => 'qris']))->assertInertia(fn (Assert $p) => $p->where('summary.transactions', 1)->where('summary.revenue', 15000));
+        $this->get(route('izzi.reports.menu-sales'))->assertInertia(fn (Assert $p) => $p->where('summary.payments', fn ($rows) => collect($rows)->firstWhere('method', 'gofood')['transactions'] === 2));
+    }
+
+    public function test_older_sales_keep_their_retired_payment_label(): void
     {
         $m = $this->menu('Jumbo Kebab', 20000);
         $this->openShift();
-        $this->sell([[$m, 1]], ['payment_type' => 'transfer', 'payment_method' => 'voucher', 'amount_paid' => 20000])->assertSessionHasErrors('payment_method');
-        $this->sell([[$m, 1]], ['payment_type' => 'transfer', 'payment_method' => 'debit_card', 'payment_reference' => 'qr', 'amount_paid' => 20000])->assertSessionHasNoErrors();
-        $this->sell([[$m, 1]], ['payment_type' => 'cash', 'payment_method' => 'qris', 'amount_paid' => 50000])->assertSessionHasNoErrors();
-        $this->assertSame('debit_card', DB::table('izzi_sales')->orderBy('id')->first()->payment_method);
-        $this->assertNull($this->lastSale()->payment_method);
-        $this->as($this->cashier)->get(route('izzi.shifts'))->assertInertia(fn (Assert $p) => $p->where('cash_sales', 20000));
+        $this->sell([[$m, 1]], ['payment_method' => 'transfer'])->assertSessionHasNoErrors();
+        DB::table('izzi_sales')->where('id', $this->lastSale()->id)->update(['payment_method' => 'debit_card']);
         $this->as($this->admin)->get(route('izzi.sales', ['payment' => 'debit_card']))->assertInertia(fn (Assert $p) => $p->where('summary.transactions', 1)
-            ->where('sales.data.0.payment_label', 'Debit Card'));
+            ->where('sales.data.0.payment_label', 'Debit Card')->where('paymentMethods.debit_card', 'Debit Card'));
+        // A client that only sends the old cash/transfer field still works.
+        $this->as($this->cashier)->post(route('izzi.checkout'), ['checkout_key' => (string) Str::uuid(), 'branch_id' => $this->branch->id, 'payment_type' => 'cash',
+            'amount_paid' => 20000, 'items' => [['menu_id' => $m, 'quantity' => 1, 'price' => 20000]]])->assertSessionHasNoErrors();
+        $this->assertSame(['cash', 'cash'], [$this->lastSale()->payment_method, $this->lastSale()->payment_type]);
     }
 
     public function test_receipt_matches_reference_layout_content(): void
@@ -183,12 +218,12 @@ class MenuTypeChannelReceiptTest extends TestCase
         $a = $this->menu('Jumbo Kebab', 20000); $b = $this->menu('Super Jumbo Kebab', 25000);
         $c = $this->menu('Pangsit Rebus', 15000); $d = $this->menu('Free Mineral', 0);
         $this->openShift();
-        $this->sell([[$a, 1], [$b, 1], [$c, 1], [$d, 1]], ['payment_type' => 'transfer', 'payment_method' => 'debit_card', 'payment_reference' => 'qr', 'amount_paid' => 60000, 'table_number' => '7'])->assertSessionHasNoErrors();
+        $this->sell([[$a, 1], [$b, 1], [$c, 1], [$d, 1]], ['payment_method' => 'qris', 'payment_reference' => 'qr', 'table_number' => '7'])->assertSessionHasNoErrors();
         $sale = $this->lastSale();
         $this->as($this->cashier)->get(route('izzi.sales.receipt', ['sale' => $sale->id, 'branch_id' => $this->branch->id]))->assertOk()
             ->assertSeeInOrder(['IZZI KEBAB CAFE', 'Jl. Letda Sujono No.89 Medan', 'Telp. 08116301683 - Fax -', 'No #', $sale->number, 'Kasir', 'inka',
                 'Tanggal', '24-11-2026', '17:47', 'No Meja', '7', 'Nama', 'Umum', 'Dine-In', '1 x @ 20,000', 'Jumbo Kebab', '20,000', '1 x @ 0', 'Free Mineral',
-                'Total Menu 4', 'SUBTOTAL', '60,000', 'DISKON', '0', 'TOTAL', '60,000', 'TUNAI', '0', 'NON TUNAI', '60,000', 'KEMBALI', '0', 'Debit Card', 'qr', 'TERIMA KASIH'], false);
+                'Total Menu 4', 'SUBTOTAL', '60,000', 'DISKON', '0', 'TOTAL', '60,000', 'TUNAI', '0', 'NON TUNAI', '60,000', 'KEMBALI', '0', 'QRIS', 'qr', 'TERIMA KASIH'], false);
     }
 
     public function test_report_access_filters_and_exports(): void
@@ -196,7 +231,7 @@ class MenuTypeChannelReceiptTest extends TestCase
         $nasi = $this->menu('Nasi Goreng', 18000, 'berat');
         $other = $this->user('kasir_izzi', 'izzi', $this->branch, 'budi');
         $this->openShift(); $this->openShift($other);
-        $this->sell([[$nasi, 2]], ['order_type' => 'gofood'])->assertSessionHasNoErrors();
+        $this->sell([[$nasi, 2]], ['payment_method' => 'gofood'])->assertSessionHasNoErrors();
         $this->sell([[$nasi, 5]], [], $other)->assertSessionHasNoErrors();
 
         // A cashier only sees their own sales, even when asking for another cashier.
@@ -205,7 +240,7 @@ class MenuTypeChannelReceiptTest extends TestCase
         $this->as($this->owner)->get(route('izzi.reports.menu-sales', ['branch_id' => 'all']))->assertInertia(fn (Assert $p) => $p
             ->where('summary.net_quantity', 7)->where('summary.incentive', 3500)->where('allBranches', true)
             ->where('rows.data.0.branch_id', $this->branch->id));
-        $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['order_type' => 'gofood']))->assertInertia(fn (Assert $p) => $p->where('summary.net_quantity', 2)->where('summary.revenue', 2 * 22600));
+        $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['payment' => 'gofood']))->assertInertia(fn (Assert $p) => $p->where('summary.net_quantity', 2)->where('summary.revenue', 2 * 22600));
         $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['date_from' => '2026-11-25', 'date_to' => '2026-11-25']))->assertInertia(fn (Assert $p) => $p->where('summary.transactions', 0));
         $this->as($this->admin)->get(route('izzi.reports.menu-sales', ['search' => 'budi', 'tab' => 'menu']))->assertInertia(fn (Assert $p) => $p->where('menuRows.0.net_quantity', 5));
 
@@ -230,7 +265,7 @@ class MenuTypeChannelReceiptTest extends TestCase
     {
         $m = $this->menu('Jumbo Kebab', 20000);
         $this->openShift();
-        $this->sell([[$m, 1]], ['order_type' => 'gofood'])->assertSessionHasNoErrors();
+        $this->sell([[$m, 1]], ['payment_method' => 'gofood'])->assertSessionHasNoErrors();
         $migration = require database_path('migrations/2026_11_30_000000_add_izzi_menu_types_channels_receipt.php');
         $migration->down();
         $migration->down(); // an interrupted rollback can run again
