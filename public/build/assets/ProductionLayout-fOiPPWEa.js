@@ -1,0 +1,1 @@
+import{a as e,t}from"./app-BOouE75b.js";import{t as n}from"./GudangLayout-sMeC8gYl.js";import{t as r}from"./HendhysLayout-BZ2ssNpM.js";import{t as i}from"./JihansLayout-BSimz6PS.js";var a=t();function o(t){let{auth:o}=e().props;return(0,a.jsx)(o?.user?.roles?.includes(`super_admin`)?n:o?.user?.entity===`jihans`?i:r,{...t})}export{o as t};

@@ -1,11 +1,25 @@
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import IzziLayout from '@/Layouts/IzziLayout';
 import Icon from '@/Components/Icon';
 import Modal from '@/Components/Modal';
 import EmptyState from '@/Components/EmptyState';
-import { Navigation, input, Errors, money, Paging, Search } from './Common';
+import { Navigation, input, Errors, money, Paging } from './Common';
 import { formatDateTime as time } from '@/lib/format';
+import { endOfMonth, todayWib, weekRangeWib } from '@/lib/date';
+
+const control =
+    'rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white';
+
+function Stat({ label, value, tone = 'text-gray-800 dark:text-white/90', hint }) {
+    return (
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-theme-xs dark:border-gray-800 dark:bg-white/[0.03]">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">{label}</span>
+            <strong className={`mt-1 block text-lg font-bold ${tone}`}>{value}</strong>
+            {hint && <span className="text-[11px] text-gray-400">{hint}</span>}
+        </div>
+    );
+}
 
 const route = window.route;
 
@@ -15,9 +29,32 @@ export default function Shifts(props) {
     const [closeModal, setCloseModal] = useState(false);
 
     const open = useForm({ starting_cash: '' });
-    const close = useForm({ actual_cash: '', note: '' });
+    const close = useForm({ actual_cash: '', note: '', expenses: [] });
+    const [filter, setFilter] = useState({
+        search: props.filters?.search || '',
+        date_from: props.filters?.date_from || '',
+        date_to: props.filters?.date_to || '',
+        cashier_id: props.filters?.cashier_id || '',
+        per_page: props.filters?.per_page || '20',
+    });
+    const params = (extra = {}) =>
+        Object.fromEntries(
+            Object.entries({ ...filter, branch_id: props.branch?.id, ...extra }).filter(([, v]) => v !== '' && v !== null && v !== undefined),
+        );
+    const apply = (extra = {}) => router.get(route('izzi.shifts'), params(extra), { preserveState: true });
+    const quick = (from, to) => {
+        setFilter({ ...filter, date_from: from, date_to: to });
+        apply({ date_from: from, date_to: to });
+    };
+    const today = todayWib();
+    const [weekStart, weekEnd] = weekRangeWib();
+    const summary = props.summary || {};
 
-    const expected = Number(props.active?.starting_cash || 0) + Number(props.cash_sales || 0);
+    // Cash paid out of the drawer during the shift is no longer in it.
+    const expenseTotal = close.data.expenses.reduce((n, e) => n + (Number(e.amount) || 0), 0);
+    const setExpense = (index, key, value) =>
+        close.setData('expenses', close.data.expenses.map((e, i) => (i === index ? { ...e, [key]: value } : e)));
+    const expected = Number(props.active?.starting_cash || 0) + Number(props.cash_sales || 0) - expenseTotal;
     const hasActual = close.data.actual_cash !== '';
     const liveDiff = hasActual ? Number(close.data.actual_cash) - expected : 0;
 
@@ -98,6 +135,13 @@ export default function Shifts(props) {
 
                                 <div className="flex flex-wrap items-center gap-2.5">
                                     <Link
+                                        href={route('izzi.shifts.show', { shift: props.active.id, branch_id: props.branch.id })}
+                                        className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-xs hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                                    >
+                                        <Icon name="receipt_long" className="text-[18px] text-blue-500" />
+                                        <span>Detail Shift</span>
+                                    </Link>
+                                    <Link
                                         href={route('izzi.pos')}
                                         className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 shadow-xs hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
                                     >
@@ -149,12 +193,118 @@ export default function Shifts(props) {
 
                 {/* Table Card */}
                 <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-theme-xs dark:border-gray-800 dark:bg-white/[0.03]">
-                    <div className="border-b border-gray-200 bg-gray-50/50 p-4 dark:border-gray-800 dark:bg-white/[0.01]">
-                        <Search
-                            path="izzi.shifts"
-                            filters={props.filters}
-                            branch={props.branch}
-                            placeholder="Cari nama kasir atau catatan laci…"
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            apply({ page: undefined });
+                        }}
+                        className="space-y-3 border-b border-gray-200 bg-gray-50/50 p-4 dark:border-gray-800 dark:bg-white/[0.01]"
+                    >
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="search"
+                                aria-label="Cari"
+                                maxLength={100}
+                                placeholder="Cari nama kasir atau catatan laci…"
+                                value={filter.search}
+                                onChange={(e) => setFilter({ ...filter, search: e.target.value })}
+                                className={`${control} min-w-[220px] flex-1`}
+                            />
+                            <input
+                                type="date"
+                                aria-label="Tanggal mulai"
+                                value={filter.date_from}
+                                onChange={(e) => setFilter({ ...filter, date_from: e.target.value })}
+                                className={control}
+                            />
+                            <span className="text-xs text-gray-400">s/d</span>
+                            <input
+                                type="date"
+                                aria-label="Tanggal akhir"
+                                value={filter.date_to}
+                                onChange={(e) => setFilter({ ...filter, date_to: e.target.value })}
+                                className={control}
+                            />
+                            {props.cashiers?.length > 0 && (
+                                <select
+                                    aria-label="Kasir"
+                                    value={filter.cashier_id}
+                                    onChange={(e) => setFilter({ ...filter, cashier_id: e.target.value })}
+                                    className={control}
+                                >
+                                    <option value="">Semua kasir</option>
+                                    {props.cashiers.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                            {c.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+                            <select
+                                aria-label="Jumlah per halaman"
+                                value={filter.per_page}
+                                onChange={(e) => setFilter({ ...filter, per_page: e.target.value })}
+                                className={control}
+                            >
+                                <option value="20">20 baris</option>
+                                <option value="50">50 baris</option>
+                                <option value="100">100 baris</option>
+                                <option value="all">Semua</option>
+                            </select>
+                            <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600">
+                                Terapkan
+                            </button>
+                            <Link
+                                href={route('izzi.shifts', props.branch ? { branch_id: props.branch.id } : {})}
+                                className="rounded-lg bg-red-50 px-3.5 py-2 text-sm font-medium text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400"
+                            >
+                                Reset
+                            </Link>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap gap-1.5 text-xs">
+                                <span className="py-1 text-gray-400">Periode cepat:</span>
+                                {[
+                                    ['Hari ini', today, today],
+                                    ['Minggu ini', weekStart, weekEnd],
+                                    ['Bulan ini', `${today.slice(0, 8)}01`, endOfMonth(today)],
+                                ].map(([label, from, to]) => (
+                                    <button
+                                        key={label}
+                                        type="button"
+                                        onClick={() => quick(from, to)}
+                                        className="rounded-md bg-gray-100 px-2.5 py-1 font-semibold text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="flex gap-2">
+                                {['xlsx', 'csv'].map((format) => (
+                                    <a
+                                        key={format}
+                                        href={route('izzi.shifts.export', params({ format, per_page: undefined }))}
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                                    >
+                                        <Icon name="download" className="text-[16px]" />
+                                        {format === 'xlsx' ? 'Ekspor Excel' : 'Ekspor CSV'}
+                                    </a>
+                                ))}
+                            </div>
+                        </div>
+                    </form>
+
+                    <div className="grid grid-cols-2 gap-3 border-b border-gray-200 p-4 lg:grid-cols-6 dark:border-gray-800">
+                        <Stat label="Jumlah shift" value={summary.shifts ?? 0} hint={`${summary.transactions ?? 0} transaksi`} />
+                        <Stat label="Omset bersih" value={money(summary.net_total)} tone="text-emerald-700 dark:text-emerald-300" hint={`Diskon ${money(summary.discount)}`} />
+                        <Stat label="Tunai" value={money(summary.cash)} />
+                        <Stat label="Non tunai" value={money(summary.non_cash)} hint="Transfer, QRIS, online" />
+                        <Stat label="Pengeluaran laci" value={money(summary.expenses)} />
+                        <Stat
+                            label="Total selisih"
+                            value={`${Number(summary.discrepancy) > 0 ? '+' : ''}${money(summary.discrepancy)}`}
+                            tone={Number(summary.discrepancy) < 0 ? 'text-rose-600' : Number(summary.discrepancy) > 0 ? 'text-blue-600' : 'text-emerald-600'}
+                            hint="Shift yang sudah ditutup"
                         />
                     </div>
 
@@ -162,21 +312,22 @@ export default function Shifts(props) {
                         <table className="w-full text-left text-sm">
                             <thead className="border-b border-gray-200 bg-gray-50 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-white/[0.02] dark:text-gray-400">
                                 <tr>
-                                    <th className="px-5 py-3.5">Shift & Kasir</th>
-                                    <th className="px-5 py-3.5">Buka Shift</th>
-                                    <th className="px-5 py-3.5">Tutup Shift</th>
-                                    <th className="px-5 py-3.5 text-center">Status</th>
-                                    <th className="px-5 py-3.5 text-right">Modal Awal</th>
-                                    <th className="px-5 py-3.5 text-right">Perkiraan Sistem</th>
-                                    <th className="px-5 py-3.5 text-right">Uang Fisik</th>
-                                    <th className="px-5 py-3.5 text-right">Selisih</th>
-                                    <th className="px-5 py-3.5">Catatan</th>
+                                    <th className="px-3 py-3">Shift & Kasir</th>
+                                    <th className="px-3 py-3">Buka / Tutup</th>
+                                    <th className="px-3 py-3 text-center">Status</th>
+                                    <th className="px-3 py-3 text-right">Omset Bersih</th>
+                                    <th className="px-3 py-3 text-right">Tunai / Non Tunai</th>
+                                    <th className="px-3 py-3 text-right">Modal / Pengeluaran</th>
+                                    <th className="px-3 py-3 text-right">Perkiraan Laci</th>
+                                    <th className="px-3 py-3 text-right">Uang Fisik</th>
+                                    <th className="px-3 py-3 text-right">Selisih</th>
+                                    <th className="px-3 py-3 text-right">Aksi</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                                 {!props.shifts.data.length ? (
                                     <EmptyState
-                                        colSpan={9}
+                                        colSpan={10}
                                         icon="account_balance_wallet"
                                         message="Belum ada riwayat shift laci kasir."
                                     />
@@ -193,19 +344,17 @@ export default function Shifts(props) {
                                                     hasDiscrepancy ? 'bg-rose-50/40 dark:bg-rose-500/5' : ''
                                                 }`}
                                             >
-                                                <td className="whitespace-nowrap px-5 py-3.5">
+                                                <td className="whitespace-nowrap px-3 py-3">
                                                     <p className="font-semibold text-gray-800 dark:text-white">
-                                                        {s.user?.name || `Kasir #${s.user_id}`}
+                                                        {s.cashier || `Kasir #${s.user_id}`}
                                                     </p>
                                                     <p className="font-mono text-xs text-gray-400">Shift #{s.id}</p>
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-xs text-gray-500">
+                                                <td className="whitespace-nowrap px-3 py-3 text-xs text-gray-500">
                                                     {time(s.opened_at)}
+                                                    <span className="block text-gray-400">{isClosed && s.closed_at ? time(s.closed_at) : '—'}</span>
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-xs text-gray-500">
-                                                    {isClosed ? time(s.closed_at) : '—'}
-                                                </td>
-                                                <td className="px-5 py-3.5 text-center">
+                                                <td className="px-3 py-3 text-center">
                                                     <span
                                                         className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                                                             isClosed
@@ -216,16 +365,26 @@ export default function Shifts(props) {
                                                         {isClosed ? 'Selesai' : 'Aktif'}
                                                     </span>
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-right font-medium tabular-nums">
-                                                    {money(s.starting_cash)}
+                                                <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+                                                    <strong className="text-gray-900 dark:text-white">{money(s.net_total)}</strong>
+                                                    <span className="block text-[11px] text-gray-400">{s.transactions} transaksi</span>
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-right font-medium tabular-nums">
-                                                    {isClosed ? money(s.expected_cash) : '—'}
+                                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums">
+                                                    <span className="block text-gray-800 dark:text-gray-200">{money(s.cash)}</span>
+                                                    <span className="block text-gray-400">{money(s.non_cash)}</span>
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-right font-bold tabular-nums">
+                                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs tabular-nums">
+                                                    <span className="block text-gray-800 dark:text-gray-200">{money(s.starting_cash)}</span>
+                                                    <span className="block text-rose-500">−{money(s.expenses)}</span>
+                                                </td>
+                                                <td className="whitespace-nowrap px-3 py-3 text-right font-medium tabular-nums">
+                                                    {money(s.expected_cash)}
+                                                    {!isClosed && <span className="block text-[11px] font-normal text-gray-400">sementara</span>}
+                                                </td>
+                                                <td className="whitespace-nowrap px-3 py-3 text-right font-bold tabular-nums">
                                                     {isClosed ? money(s.actual_cash) : '—'}
                                                 </td>
-                                                <td className="whitespace-nowrap px-5 py-3.5 text-right font-bold tabular-nums">
+                                                <td className="whitespace-nowrap px-3 py-3 text-right font-bold tabular-nums">
                                                     {isClosed ? (
                                                         <span
                                                             className={
@@ -243,8 +402,26 @@ export default function Shifts(props) {
                                                         '—'
                                                     )}
                                                 </td>
-                                                <td className="max-w-xs truncate px-5 py-3.5 text-xs text-gray-500">
-                                                    {s.note || '—'}
+                                                <td className="whitespace-nowrap px-3 py-3 text-right">
+                                                    <div className="inline-flex gap-1.5">
+                                                        <Link
+                                                            href={route('izzi.shifts.show', { shift: s.id, branch_id: props.branch.id })}
+                                                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                                                        >
+                                                            <Icon name="visibility" className="text-[15px]" />
+                                                            Detail
+                                                        </Link>
+                                                        <a
+                                                            target="_blank"
+                                                            rel="noopener"
+                                                            href={route('izzi.shifts.print', { shift: s.id, branch_id: props.branch.id })}
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-600"
+                                                        >
+                                                            <Icon name="print" className="text-[15px]" />
+                                                            Cetak
+                                                        </a>
+                                                    </div>
+                                                    {s.note && <p className="mt-1 max-w-[180px] truncate text-[11px] text-gray-400" title={s.note}>{s.note}</p>}
                                                 </td>
                                             </tr>
                                         );
@@ -319,6 +496,10 @@ export default function Shifts(props) {
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
+                        close.transform((d) => ({
+                            ...d,
+                            expenses: d.expenses.map((x) => ({ description: x.description, amount: Number(x.amount) })),
+                        }));
                         close.post(route('izzi.shifts.close'), {
                             onSuccess: () => {
                                 setCloseModal(false);
@@ -335,7 +516,7 @@ export default function Shifts(props) {
 
                     <div className="my-4 grid grid-cols-2 gap-3 rounded-xl bg-gray-50 p-3.5 text-xs dark:bg-gray-800">
                         <div>
-                            <span className="text-gray-500">Modal + Tunai Bersih</span>
+                            <span className="text-gray-500">Modal + Tunai − Pengeluaran</span>
                             <strong className="mt-0.5 block text-base font-bold text-gray-900 dark:text-white">
                                 {money(expected)}
                             </strong>
@@ -358,6 +539,61 @@ export default function Shifts(props) {
 
                     <div className="space-y-4">
                         <Errors errors={close.errors} />
+                        <div className="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    Pengeluaran dari laci {expenseTotal > 0 && <span className="text-rose-600">({money(expenseTotal)})</span>}
+                                </span>
+                                <button
+                                    type="button"
+                                    disabled={close.data.expenses.length >= 20}
+                                    onClick={() => close.setData('expenses', [...close.data.expenses, { description: '', amount: '' }])}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-200 disabled:opacity-40 dark:bg-gray-800 dark:text-gray-200"
+                                >
+                                    <Icon name="add" className="text-[15px]" />
+                                    Tambah
+                                </button>
+                            </div>
+                            {close.data.expenses.length === 0 ? (
+                                <p className="mt-1 text-xs text-gray-400">Contoh: beli es batu, parkir, gas. Kosongkan bila tidak ada.</p>
+                            ) : (
+                                <div className="mt-2 space-y-2">
+                                    {close.data.expenses.map((e, i) => (
+                                        <div key={i} className="flex gap-2">
+                                            <input
+                                                required
+                                                maxLength={200}
+                                                aria-label={`Keterangan pengeluaran ${i + 1}`}
+                                                placeholder="Keterangan"
+                                                className={`${input} flex-1 !p-2 text-sm`}
+                                                value={e.description}
+                                                onChange={(ev) => setExpense(i, 'description', ev.target.value)}
+                                            />
+                                            <input
+                                                required
+                                                type="number"
+                                                min="1"
+                                                step="1"
+                                                aria-label={`Nominal pengeluaran ${i + 1}`}
+                                                placeholder="Rp"
+                                                className={`${input} w-28 !p-2 text-sm`}
+                                                value={e.amount}
+                                                onChange={(ev) => setExpense(i, 'amount', ev.target.value)}
+                                            />
+                                            <button
+                                                type="button"
+                                                aria-label="Hapus pengeluaran"
+                                                onClick={() => close.setData('expenses', close.data.expenses.filter((_, j) => j !== i))}
+                                                className="rounded-lg px-2 text-gray-400 hover:bg-rose-50 hover:text-rose-600"
+                                            >
+                                                <Icon name="close" className="text-[16px]" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                             Uang Tunai Fisik di Laci (Rp)
                             <input
