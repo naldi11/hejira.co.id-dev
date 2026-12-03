@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Izzi;
 
 use App\Http\Controllers\Controller;
 use App\Models\{Branch, CashierShift, User};
-use App\Services\Izzi\{Access, Inventory, Pricing, ProductCatalogue, Quantity, Sales};
+use App\Services\Izzi\{Access, Inventory, Pricing, ProductCatalogue, Quantity, Sales, ShiftReports};
 use App\Services\StockOpname;
 use App\Support\ListPage;
 use Carbon\Carbon;
@@ -190,15 +190,82 @@ class OperationsController extends Controller
         return back()->with('success', 'Pembatalan dicatat. Bahan yang belum dipakai dikembalikan; bahan makanan terbuang tidak dipotong lagi.');
     }
 
+    private function shiftFilters(Request $request): array
+    {
+        return $request->validate(['search' => 'nullable|string|max:100', 'date_from' => 'nullable|date_format:Y-m-d',
+            'date_to' => 'nullable|date_format:Y-m-d|after_or_equal:date_from', 'cashier_id' => 'nullable|integer']);
+    }
+
     public function shifts(Request $request)
     {
-        $context = $this->context($request); $user = $request->user();
-        $request->validate(['search' => 'nullable|string|max:100']);
-        $query = CashierShift::where('entity', 'izzi')->when($request->filled('search'), fn ($q) => $q->where(fn ($w) => $w->where('note', 'like', '%'.$request->search.'%')->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%'.$request->search.'%'))))->where('branch_id', $context['branch']['id'])->when($user->hasRole('kasir_izzi'), fn ($q) => $q->where('user_id', $user->id));
-        $rows = ListPage::paginate($query->with('user:id,name')->orderByDesc('id'), $request);
-        $active = $user->hasRole('kasir_izzi') ? CashierShift::with('branch:id,name')->where('user_id', $user->id)->where('entity','izzi')->where('status','open')->first() : null;
-        return Inertia::render('Izzi/Shifts', $context + ['shifts' => $rows, 'active' => $active, 'filters' => $request->only('search','per_page'), 'cash_sales' => $active ? $this->salesService->shiftSummary($active)['tunai'] : 0,
+        $context = $this->context($request); $user = $request->user(); $f = $this->shiftFilters($request);
+        $reports = app(ShiftReports::class); $isCashier = $user->hasRole('kasir_izzi');
+        $query = $reports->query($context['branch']['id'], $f, $isCashier ? $user->id : null);
+        $rows = ListPage::paginate((clone $query)->with('user:id,name')->orderByDesc('id'), $request);
+        $totals = $reports->totals($rows->getCollection()->pluck('id'));
+        $rows->through(fn ($shift) => $reports->row($shift, $totals->get($shift->id, [])));
+        // Period summary over every shift matching the filters, not only this page.
+        $sum = $reports->summary($query);
+        $active = $isCashier ? CashierShift::with('branch:id,name')->where('user_id', $user->id)->where('entity','izzi')->where('status','open')->first() : null;
+        return Inertia::render('Izzi/Shifts', $context + ['shifts' => $rows, 'active' => $active, 'filters' => $request->only('search','per_page','date_from','date_to','cashier_id'),
+            'summary' => $sum,
+            'cashiers' => $isCashier ? [] : DB::table('master_cashier_shifts as s')->join('master_users as u', 'u.id', '=', 's.user_id')
+                ->where('s.entity', 'izzi')->where('s.branch_id', $context['branch']['id'])->select('u.id', 'u.name')->distinct()->orderBy('u.name')->get(),
+            'cash_sales' => $active ? $this->salesService->shiftSummary($active)['tunai'] : 0,
             'payment_breakdown' => $active ? $this->salesService->methodSummary($active) : []]);
+    }
+
+    /** A shift of the active branch; cashiers may only open their own. */
+    private function visibleShift(Request $request, int $id, array $context): CashierShift
+    {
+        $shift = CashierShift::where('entity', 'izzi')->whereKey($id)->first(); abort_unless($shift, 404);
+        abort_unless((int) $shift->branch_id === (int) $context['branch']['id'], 403);
+        if ($request->user()->hasRole('kasir_izzi')) abort_unless((int) $shift->user_id === (int) $request->user()->id, 403);
+        return $shift;
+    }
+
+    public function shiftShow(Request $request, int $shift)
+    {
+        $context = $this->context($request); $row = $this->visibleShift($request, $shift, $context);
+        return Inertia::render('Izzi/ShiftDetail', $context + ['report' => app(ShiftReports::class)->report($row)]);
+    }
+
+    public function shiftPrint(Request $request, int $shift)
+    {
+        $context = $this->context($request); $row = $this->visibleShift($request, $shift, $context); $pricing = app(Pricing::class);
+        return view('izzi.shift_report', ['report' => app(ShiftReports::class)->report($row), 'branch' => Branch::find($row->branch_id),
+            'title' => $pricing->setting('receipt_title', 'IZZI KEBAB CAFE'), 'printedAt' => now('Asia/Jakarta')->format('d-m-Y  H:i')]);
+    }
+
+    public function shiftsExport(Request $request)
+    {
+        $context = $this->context($request); $user = $request->user(); $f = $this->shiftFilters($request);
+        $request->validate(['format' => 'nullable|in:xlsx,csv']);
+        $reports = app(ShiftReports::class); $pricing = app(Pricing::class);
+        $shifts = $reports->query($context['branch']['id'], $f, $user->hasRole('kasir_izzi') ? $user->id : null)->with('user:id,name')->orderBy('opened_at')->get();
+        $totals = $reports->totals($shifts->pluck('id')); $methods = $reports->methods($shifts->pluck('id'));
+        $rows = $shifts->map(fn ($s) => $reports->row($s, $totals->get($s->id, [])) + ['methods' => $methods->get($s->id, [])]);
+        // Columns: the current methods, plus any retired method that appears in these shifts.
+        $labels = $pricing->methodLabels(); $used = $rows->flatMap(fn ($r) => array_keys($r['methods']))->unique()->all();
+        $columns = array_intersect_key($labels, array_flip(array_unique([...array_keys($pricing->paymentMethods()), ...$used])));
+        $stamp = now('Asia/Jakarta')->format('Ymd_His'); $name = 'Laporan_Laci_Izzi_'.$stamp;
+        if ($request->input('format', 'xlsx') === 'csv') {
+            return response()->streamDownload(function () use ($rows, $columns) {
+                $out = fopen('php://output', 'w'); fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['Shift', 'Kasir', 'Buka (WIB)', 'Tutup (WIB)', 'Status', 'Transaksi', 'Modal Awal', ...array_values($columns), 'Omset Bersih', 'Diskon', 'Pembatalan',
+                    'Pengeluaran', 'Perkiraan Uang Laci', 'Uang Fisik', 'Selisih', 'Catatan'], escape: '');
+                foreach ($rows as $r) fputcsv($out, ['#'.$r['id'], $r['cashier'], self::wib($r['opened_at']), self::wib($r['closed_at']), $r['status'] === 'open' ? 'Aktif' : 'Ditutup',
+                    $r['transactions'], $r['starting_cash'], ...array_map(fn ($m) => $r['methods'][$m] ?? 0, array_keys($columns)), $r['net_total'], $r['discount'], $r['cancelled'],
+                    $r['expenses'], $r['expected_cash'], $r['actual_cash'], $r['discrepancy'], $r['note']], escape: '');
+                fclose($out);
+            }, $name.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
+        return \Maatwebsite\Excel\Facades\Excel::download(new \App\Exports\Izzi\ShiftReportExport($rows, $columns, $context['branch']['name'], $f['date_from'] ?? null, $f['date_to'] ?? null, now()), $name.'.xlsx');
+    }
+
+    private static function wib(?string $value): string
+    {
+        return $value ? Carbon::parse($value)->timezone('Asia/Jakarta')->format('Y-m-d H:i') : '';
     }
 
     public function openShift(Request $request)
@@ -216,14 +283,19 @@ class OperationsController extends Controller
     public function closeShift(Request $request)
     {
         $this->access->cashier($request->user());
-        $data = $request->validate(['actual_cash' => 'required|integer|min:0|max:1000000000000', 'note' => 'nullable|string|max:1000']);
-        DB::transaction(function () use ($request, $data) {
+        $data = $request->validate(['actual_cash' => 'required|integer|min:0|max:1000000000000', 'note' => 'nullable|string|max:1000',
+            'expenses' => 'nullable|array|max:20', 'expenses.*.amount' => 'required|integer|min:1|max:1000000000', 'expenses.*.description' => 'required|string|min:2|max:200']);
+        $expenses = collect($data['expenses'] ?? [])->map(fn ($e) => ['description' => trim($e['description']), 'amount' => (int) $e['amount']])->values()->all();
+        $totalExpenses = array_sum(array_column($expenses, 'amount'));
+        DB::transaction(function () use ($request, $data, $expenses, $totalExpenses) {
             User::whereKey($request->user()->id)->lockForUpdate()->first();
             $shift = CashierShift::where('user_id', $request->user()->id)->where('entity','izzi')->where('status','open')->lockForUpdate()->first();
             if (!$shift) throw ValidationException::withMessages(['actual_cash' => 'Laci aktif tidak ditemukan.']);
-            $expected = $shift->starting_cash + $this->salesService->shiftSummary($shift)['tunai'];
-            $shift->update(['status' => 'closed', 'closed_at' => now(), 'expected_cash' => $expected, 'actual_cash' => $data['actual_cash'], 'discrepancy' => $data['actual_cash'] - $expected, 'note' => $data['note'] ?? null]);
-            app(\App\Services\ActivityLogService::class)->log('update', 'izzi_shift', 'Tutup laci #'.$shift->id, $shift, null, ['expected_cash' => $expected, 'actual_cash' => $data['actual_cash']]);
+            // Cash paid out of the drawer during the shift (es batu, parkir, ...) is no longer in it.
+            $expected = $shift->starting_cash + $this->salesService->shiftSummary($shift)['tunai'] - $totalExpenses;
+            $shift->update(['status' => 'closed', 'closed_at' => now(), 'expected_cash' => $expected, 'actual_cash' => $data['actual_cash'], 'discrepancy' => $data['actual_cash'] - $expected,
+                'total_expenses' => $totalExpenses, 'expenses_detail' => $expenses, 'note' => $data['note'] ?? null]);
+            app(\App\Services\ActivityLogService::class)->log('update', 'izzi_shift', 'Tutup laci #'.$shift->id, $shift, null, ['expected_cash' => $expected, 'actual_cash' => $data['actual_cash'], 'expenses' => $totalExpenses]);
         });
         return back()->with('success', 'Laci ditutup dan rekap uang tersimpan.');
     }

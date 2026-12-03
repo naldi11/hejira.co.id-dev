@@ -693,7 +693,7 @@ class DashboardController extends Controller
     {
         $shift = \App\Models\CashierShift::with(['user', 'branch'])->findOrFail($id);
         
-        if ($shift->entity === 'izzi') return redirect()->route('izzi.shifts', ['branch_id' => $shift->branch_id]);
+        if ($shift->entity === 'izzi') return redirect()->route('izzi.shifts.show', ['shift' => $shift->id, 'branch_id' => $shift->branch_id]);
         $transactionTable = $shift->entity === 'hendhys' ? 'hendhys_transactions' : 'jihans_transactions';
         $paymentTable = $shift->entity === 'hendhys' ? 'hendhys_transaction_payments' : 'jihans_transaction_payments';
         $detailTable = $shift->entity === 'hendhys' ? 'hendhys_transaction_details' : 'jihans_transaction_details';

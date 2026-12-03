@@ -12,6 +12,9 @@ Route::middleware(['auth', 'check.branch', 'role:owner|super_admin|admin_izzi|ka
     Route::get('/sales/{sale}/receipt', [OperationsController::class, 'show'])->whereNumber('sale')->name('sales.receipt');
     Route::get('/receipts', [OperationsController::class, 'receipts'])->name('receipts');
     Route::get('/shifts', [OperationsController::class, 'shifts'])->name('shifts');
+    Route::get('/shifts/export', [OperationsController::class, 'shiftsExport'])->name('shifts.export');
+    Route::get('/shifts/{shift}', [OperationsController::class, 'shiftShow'])->whereNumber('shift')->name('shifts.show');
+    Route::get('/shifts/{shift}/print', [OperationsController::class, 'shiftPrint'])->whereNumber('shift')->name('shifts.print');
     Route::get('/reports/menu-sales', [ReportController::class, 'index'])->name('reports.menu-sales');
     Route::get('/reports/menu-sales/export', [ReportController::class, 'export'])->name('reports.menu-sales.export');
     Route::middleware('role:owner|admin_izzi|super_admin')->get('/settings', [SettingsController::class, 'edit'])->name('settings');

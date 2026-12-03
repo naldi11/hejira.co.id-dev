@@ -46,7 +46,7 @@ export default function IzziLayout({ children, pageTitle = 'Izzi Kebab' }) {
     }
     sales.push(
         { name: 'Riwayat Transaksi', path: route('izzi.sales') },
-        { name: 'Laci Kasir (Shift)', path: route('izzi.shifts') },
+        { name: 'Laci Kasir & Laporan Laci', path: route('izzi.shifts') },
         { name: 'Laporan Menu & Insentif', path: route('izzi.reports.menu-sales') },
     );
     navItems.push(group('Penjualan & Kasir', 'point_of_sale', sales));
